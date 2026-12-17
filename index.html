@@ -762,11 +762,11 @@ async function loadRole(){
     if(!st.data){
       state.role = 'none';
       const sa = await SB.from('site_access').select('role,member_id').eq('user_id', uid).maybeSingle();
-      if(!sa.error && sa.data && ['meal','cafe','both','frontdesk','member'].includes(sa.data.role)){ state.role = sa.data.role; state.memberId = sa.data.member_id || ''; }
+      if(!sa.error && sa.data && ['meal','cafe','both','frontdesk','member','ops'].includes(sa.data.role)){ state.role = sa.data.role; state.memberId = sa.data.member_id || ''; }
     }
   }catch(e){
     // offline: fall back to the role last seen on this device
-    if(cached && ['meal','cafe','both','frontdesk','member'].includes(cached.role)){ state.role = cached.role; state.memberId = cached.memberId || ''; state.myPlan = cached.myPlan || null; }
+    if(cached && ['meal','cafe','both','frontdesk','member','ops'].includes(cached.role)){ state.role = cached.role; state.memberId = cached.memberId || ''; state.myPlan = cached.myPlan || null; }
     if(cached && cached.role === 'client'){ state.role = 'client'; state.clientName = cached.clientName || ''; state.clientSites = cached.clientSites || []; state.readOnly = true; }
   }
 }
@@ -1954,6 +1954,26 @@ async function saveFile(filename, data, mime){
   return true;
 }
 
+
+function appBaseUrl(){ try{ return location.origin + location.pathname; }catch(e){ return 'https://conxsystemsind.github.io/conx-ops/'; } }
+function shareLinksHTML(){
+  const b = appBaseUrl();
+  const L = [
+    ['Conx Systems clients', b, 'Clients see their own sites, AMC, reports and assets, view only.'],
+    ['EcoSpace members and front desk', b + '?app=ecospace', 'Opens the EcoSpace-branded sign-in page.'],
+    ['Cafeteria / meals person', b, 'Opens straight to their own screen after sign-in.'],
+    ['Conx Systems + cafe team (Anup)', b, 'Opens Conx and cafeteria stock only after sign-in.']
+  ];
+  return L.map(([t, u, n]) => {
+    const msg = `${t.split(' (')[0]} login: ${u}`;
+    return `<div style="padding:10px 0; border-top:1px solid var(--line,#e4e6ee)"><div style="font-weight:600; font-size:14px">${esc(t)}</div>
+      <div style="font-family:ui-monospace,Menlo,monospace; font-size:12.5px; word-break:break-all; margin:3px 0; color:var(--brand)">${esc(u)}</div>
+      <div class="s" style="margin-bottom:6px">${esc(n)}</div>
+      <div class="data-row"><button class="mini-btn" onclick="copyText(${escAttr(u)}, 'Link copied')">${ic('copy')}Copy link</button>
+      <a class="mini-btn" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">WhatsApp</a>
+      <a class="mini-btn" style="text-decoration:none" href="mailto:?subject=${encodeURIComponent(t.split(' (')[0] + ' login')}&body=${encodeURIComponent(msg)}">Email</a></div></div>`;
+  }).join('');
+}
 async function loadAccessList(){
   try{ const {data, error} = await SB.rpc('list_access'); if(error) throw error;
     state.access.list = (data||[]).map(r => ({email:r.email, role:r.role, client:r.client_name, sites: Array.isArray(r.sites)?r.sites:(r.sites?JSON.parse(r.sites):[])}));
@@ -1976,7 +1996,7 @@ async function accSite(role){
     const {data, error} = await SB.rpc('set_site', {p_email: email, p_role: role}); if(error) throw error;
     if(data === 'NOUSER') a.msg = {kind:'err', text:'No login with that email yet. In Supabase > Authentication > Users, add the user first, then come back.'};
     else if(data === 'STAFF') a.msg = {kind:'err', text:'That login is staff already. Use a different email for the on-site person.'};
-    else { a.msg = {kind:'ok', text: role === 'none' ? email + ' on-site access removed.' : email + (role === 'frontdesk' ? ' can now use the EcoSpace screens only.' : role === 'meal' ? ' can now enter meals sold only.' : role === 'both' ? ' can now enter meals sold and cafeteria stock.' : ' can now enter cafeteria stock only.')}; a.email = ''; }
+    else { a.msg = {kind:'ok', text: role === 'none' ? email + ' on-site access removed.' : email + (role === 'frontdesk' ? ' can now use the EcoSpace screens only.' : role === 'ops' ? ' can now use Conx Systems and cafeteria stock only.' : role === 'meal' ? ' can now enter meals sold only.' : role === 'both' ? ' can now enter meals sold and cafeteria stock.' : ' can now enter cafeteria stock only.')}; a.email = ''; }
   }catch(e){ a.msg = {kind:'err', text:'Could not save. Run the on-site login SQL in Supabase once, then try again.'}; }
   a.busy = false; await loadSiteList();
 }
@@ -3271,7 +3291,7 @@ const ES_NAV = [['ecohome','EcoSpace','building'],['ecodash','Dashboard','chart'
 const M_NAV = [['mhome','My plan','home'],['minvoices','My invoices','file'],['mroom','Conference room','cal'],['mvisitors','My visitors','door'],['missues','Help and issues','tool']];
 function esStaff(){ return state.role === 'staff' || state.role === 'frontdesk'; }
 function isMember(){ return state.role === 'member'; }
-function esRoleLabel(){ return {staff:'Staff · full access', frontdesk:'Front desk · EcoSpace', member:'EcoSpace member', client:'Client · view only'}[state.role] || 'On-site login'; }
+function esRoleLabel(){ return {staff:'Staff · full access', frontdesk:'Front desk · EcoSpace', ops:'Conx Systems + cafe', member:'EcoSpace member', client:'Client · view only'}[state.role] || 'On-site login'; }
 function esAuditLine(d){ return d && d.lastBy ? `<div class="s" style="margin-top:10px">Last changed by ${esc(d.lastBy)}${d.lastAt ? ' on ' + esc(new Date(d.lastAt).toLocaleString('en-IN')) : ''}</div>` : ''; }
 async function loadMyPlan(){ try{ const {data, error} = await SB.rpc('member_portal'); if(error) throw error; state.myPlan = data || null; saveCache(); }catch(e){} }
 function myName(){ return state.myPlan ? esName(state.myPlan) : ''; }
@@ -3382,6 +3402,12 @@ function NAV(){
   if(state.role === 'meal') return [{label:'', items:[['catering','Meals sold','cal']]}];
   if(state.role === 'cafe') return [{label:'', items:[['cafe','Cafeteria stock','box']]}];
   if(state.role === 'both') return [{label:'', items:[['catering','Meals sold','cal'],['cafe','Cafeteria stock','box']]}];
+  if(state.role === 'ops') return [
+    {label:'', items:[['overview','Dashboard','home']]},
+    {label:'Operations', items:[['tickets','Service Tickets','tool'],['reports','Service Reports','file'],['schedule','PM Schedule','cal']]},
+    {label:'Customers', items:[['clients','Clients','users'],['contracts','AMC Contracts','shield']]},
+    {label:'Assets & Compliance', items:[['assets','Asset Register','box'],['certificates','FE Certificates','flame']]},
+    {label:'Catering & Cafe', items:[['cafe','Cafeteria Stock','box']]}];
   const client = state.role === 'client';
   const g = [
     {label:'', items:[['overview','Dashboard','home']]},
@@ -3411,7 +3437,7 @@ function navBtnHTML([id, label, icon]){
 function navGroupHTML(g){ return `<div class="navgroup">${g.label ? `<div class="navlabel">${g.label}</div>` : ''}${g.items.map(navBtnHTML).join('')}</div>`; }
 function sideNavHTML(){
   const groups = NAV();
-  if(state.role !== 'staff') return groups.map(navGroupHTML).join('');
+  if(state.role !== 'staff' && state.role !== 'ops') return groups.map(navGroupHTML).join('');
   const closed = navClosed(), used = new Set();
   let out = groups.filter(g => !g.label).map(g => { used.add(g); return navGroupHTML(g); }).join('');
   for(const sec of NAV_SECTIONS){
@@ -3675,7 +3701,7 @@ function renderTab(){
     case 'ecodeposits': return esStaff() ? renderEcoDeposits() : '';
     case 'ecopasses': return esStaff() ? renderEcoPasses() : '';
     case 'catering': return state.role === 'staff' ? renderCatering() : (state.role === 'meal' || state.role === 'both') ? renderMealEntry() : '';
-    case 'cafe': return (state.role === 'staff' || state.role === 'cafe' || state.role === 'both') ? renderCafe() : '';
+    case 'cafe': return (state.role === 'staff' || state.role === 'ops' || state.role === 'cafe' || state.role === 'both') ? renderCafe() : '';
     case 'access': return state.role === 'staff' ? renderAccess() : '';
     case 'settings': return state.role === 'staff' ? renderSettings() : '';
   }
@@ -4223,11 +4249,21 @@ function renderAccess(){
         <button class="btn btn-tonal" onclick="accSite('cafe')" ${a.busy?'disabled':''}>Cafeteria stock login</button>
         <button class="btn btn-tonal" onclick="accSite('frontdesk')" ${a.busy?'disabled':''}>EcoSpace front-desk login</button>
       </div>
+      <div class="data-sub" style="margin-top:14px">Team login for one company:</div>
+      <div class="data-row" style="margin-top:4px">
+        <button class="btn btn-primary" onclick="accSite('ops')" ${a.busy?'disabled':''}>Conx Systems + cafe login</button>
+      </div>
+      <div class="data-sub" style="margin-top:6px">Works on all Conx screens (clients, AMC, tickets, reports, assets, certificates) and cafeteria stock. Cannot see EcoSpace, catering bills, users or settings, and cannot delete anything.</div>
+    </div>
+    <div class="data-block">
+      <div class="data-title">${ic('globe')}Links to share</div>
+      <div class="data-sub">Send the right link with the login email and password. The password is set in Supabase and given to the person directly.</div>
+      ${shareLinksHTML()}
     </div>
     <div>
       <div class="sec"><h2>${ic('users')}All logins</h2><span class="note">${a.loaded ? (a.list||[]).length + ' total' : 'Loading…'}</span></div>
       ${dtable(cols, rows, emptyBox('users', a.loaded ? 'No logins found' : 'Loading logins…', 'Logins created in Supabase will appear here.'))}
-      ${(a.site||[]).length ? `<div class="sec" style="margin-top:20px"><h2>${ic('users')}On-site logins</h2></div>${dtable([{h:'Login', cls:'main'},{h:'Can enter'},{h:'', cls:'act'}], a.site.map(r => ({cells:[`<div class="cm">${esc(r.email)}</div>`, r.role === 'frontdesk' ? 'EcoSpace front desk (all EcoSpace screens)' : r.role === 'member' ? 'EcoSpace member portal' + (r.member_name ? ' · ' + esc(r.member_name) : '') : r.role === 'meal' ? 'Meals sold (Qualitest)' : r.role === 'both' ? 'Meals sold + cafeteria stock' : 'Cafeteria stock', `<button class="mini-btn" onclick="accSiteRemove(${escAttr(r.email)})">Remove access</button>`]})), '')}` : ''}
+      ${(a.site||[]).length ? `<div class="sec" style="margin-top:20px"><h2>${ic('users')}On-site logins</h2></div>${dtable([{h:'Login', cls:'main'},{h:'Can enter'},{h:'', cls:'act'}], a.site.map(r => ({cells:[`<div class="cm">${esc(r.email)}</div>`, r.role === 'frontdesk' ? 'EcoSpace front desk (all EcoSpace screens)' : r.role === 'ops' ? 'Conx Systems + cafeteria stock (no EcoSpace, no admin)' : r.role === 'member' ? 'EcoSpace member portal' + (r.member_name ? ' · ' + esc(r.member_name) : '') : r.role === 'meal' ? 'Meals sold (Qualitest)' : r.role === 'both' ? 'Meals sold + cafeteria stock' : 'Cafeteria stock', `<button class="mini-btn" onclick="accSiteRemove(${escAttr(r.email)})">Remove access</button>`]})), '')}` : ''}
       <div class="s" style="margin-top:10px">Client logins only see their own company’s data for the ticked branches, read-only. This is enforced by the database.</div>
     </div>
   </div>`;
@@ -4927,7 +4963,7 @@ function renderModal(){
         <form onsubmit="submitModal(event)" novalidate>
           <fieldset class="ro" ${ro ? 'disabled' : ''}>${fields}${/^(es|m[A-Z])/.test(type) ? esAuditLine(data) : ''}</fieldset>
           <div class="modal-actions">
-            ${!isNew && !ro && type !== 'esAggregator' && state.role !== 'frontdesk' && state.role !== 'member' ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
+            ${!isNew && !ro && type !== 'esAggregator' && state.role !== 'frontdesk' && state.role !== 'member' && state.role !== 'ops' ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
             <button type="button" class="btn btn-ghost" onclick="closeModal()">${ro ? 'Close' : 'Cancel'}</button>
             ${ro ? '' : `<button type="submit" class="btn btn-primary">${saveLabel}</button>`}
           </div>
