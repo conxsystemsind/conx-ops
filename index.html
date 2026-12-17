@@ -535,6 +535,11 @@
   .detail-overlay{position:fixed; inset:0; background:var(--bg); z-index:15; display:flex; flex-direction:column;}
   .detail-scroll{flex:1; overflow-y:auto;}
   .nrow{padding:12px 0;}
+  .cin{width:88px; min-height:38px; padding:6px 10px; border-radius:var(--r-sm); border:1px solid var(--line-strong); background:var(--surface); font:inherit; font-size:14px; text-align:right; color:var(--text);}
+  .cin.wide{width:100%; min-width:120px; text-align:left;}
+  .cin:focus{outline:2px solid var(--brand-200); border-color:var(--brand);}
+  .monthnav{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:16px;}
+  .cfg-grid{display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(90px,1fr));}
 </style>
 </head>
 <body>
@@ -595,10 +600,12 @@ let state = {
   access: {loaded:false, list:[], email:'', company:'', sites:[], busy:false, msg:null},
   filter: 'all'
 };
+KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 
 // ---- Data layer: Supabase (Postgres + Realtime + Auth) ----
-const KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
-const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates'};
+const CORE_KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
+const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock'];
+const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems'};
 let SB = null, SAMPLE = null, DOWNLOADS = null;
 const firstSeen = new Set();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -608,14 +615,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // A copy of the data is kept on this device. Updating the app (index.html) never touches it or the database,
 // so counts and records are identical before and after an update, and still show when offline.
-const APP_VERSION = 'V3';
+const APP_VERSION = 'V4';
 const CACHE_KEY = 'conx-ops-data';
 let _cacheT = null;
 function saveCache(){
   clearTimeout(_cacheT);
   _cacheT = setTimeout(() => { try{ const o = {v: APP_VERSION, at: Date.now(), role: state.role, clientName: state.clientName, clientSites: state.clientSites}; KINDS.forEach(k => o[k] = state[k]); localStorage.setItem(CACHE_KEY, JSON.stringify(o)); }catch(e){} }, 300);
 }
-function readCache(){ try{ const o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return (o && KINDS.every(k => Array.isArray(o[k]))) ? o : null; }catch(e){ return null; } }
+function readCache(){ try{ const o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return (o && CORE_KINDS.every(k => Array.isArray(o[k]))) ? o : null; }catch(e){ return null; } }
 function clearCache(){ try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
 
 function applyChange(kind, id, row){
@@ -636,7 +643,7 @@ async function loadAllRows(){
   }
   // Safety: never replace saved data with an empty answer (e.g. a wrong project or a database hiccup)
   const cached = readCache();
-  if(!rows.length && cached && KINDS.some(k => cached[k].length)) throw new Error('The database returned no records');
+  if(!rows.length && cached && KINDS.some(k => (cached[k] || []).length)) throw new Error('The database returned no records');
   KINDS.forEach(k => state[k] = []);
   rows.forEach(r => { if(KINDS.includes(r.kind)) state[r.kind].push({...r.data, id: r.id}); });
   saveCache();
@@ -703,7 +710,7 @@ async function enter(){
   await loadRole();
   if(state.role === 'none'){ state.loaded = true; render(); return; }
   const saved = readCache();   // show the copy on this device straight away
-  if(saved){ KINDS.forEach(k => state[k] = saved[k]); state.loaded = true; }
+  if(saved){ KINDS.forEach(k => state[k] = Array.isArray(saved[k]) ? saved[k] : []); state.loaded = true; }
   render();
   try{ await loadAllRows(); }
   catch(e){ state.syncError = saved ? 'showing the copy saved on this device' : 'load failed'; KINDS.forEach(k => state[k] = state[k] || []); }
@@ -876,7 +883,8 @@ const REQUIRED_FIELDS = {
   reportForm: [['client','Client'], ['workCarriedOut','Work carried out']],
   asset: [['client','Client'], ['assetType','Asset type']],
   note: [['client','Client'], ['title','Title']],
-  certForm: [['client','Client'], ['site','Site'], ['certNo','Certificate no.']]
+  certForm: [['client','Client'], ['site','Site'], ['certNo','Certificate no.']],
+  cafeItem: [['name','Item name']]
 };
 
 async function submitModal(e){
@@ -1531,7 +1539,7 @@ function fitSheet(){
   wrap.style.width = Math.round(794 * k) + 'px';
   wrap.style.height = Math.round(doc.offsetHeight * k) + 'px';
 }
-window.addEventListener('resize', () => { if(state.reportView || state.certView) fitSheet(); });
+window.addEventListener('resize', () => { if(state.reportView || state.certView || state.catInvoice) fitSheet(); });
 
 function printReport(){
   // Opens the device's print sheet: AirPrint on iPad/iPhone, the system print dialog on a computer.
@@ -1846,7 +1854,8 @@ async function accRevoke(email){
 async function exportBackup(){
   const payload = {
     app: 'conx-ops', version: 1, exportedAt: new Date().toISOString(),
-    contracts: state.contracts, clients: state.clients, tickets: state.tickets, reports: state.reports, assets: state.assets, notes: state.notes, certificates: state.certificates
+    contracts: state.contracts, clients: state.clients, tickets: state.tickets, reports: state.reports, assets: state.assets, notes: state.notes, certificates: state.certificates,
+    mealCfg: state.mealCfg, mealLogs: state.mealLogs, cafeItems: state.cafeItems, cafeStock: state.cafeStock
   };
   const ok = await saveFile(`conx-ops-backup-${stamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
   if(ok){ state.dataMsg = {kind:'ok', text:'Backup saved. Keep a copy somewhere safe, such as iCloud Drive.'}; render(); }
@@ -1877,6 +1886,7 @@ function handleImportFile(e){
       if(!d || d.app !== 'conx-ops') throw new Error('notbackup');
       const pick = k => Array.isArray(d[k]) ? d[k] : [];
       state.importPending = {exportedAt: d.exportedAt, contracts: pick('contracts'), clients: pick('clients'), tickets: pick('tickets'), reports: pick('reports'), assets: pick('assets'), notes: pick('notes'), certificates: pick('certificates')};
+      ['mealCfg','mealLogs','cafeItems','cafeStock'].forEach(k => { if(Array.isArray(d[k])) state.importPending[k] = d[k]; });
       state.dataMsg = null;
     }catch(err){
       state.importPending = null;
@@ -1919,7 +1929,7 @@ async function applyImport(mode){
       const byName = new Map(state.clients.map(c => [(c.name || '').trim().toLowerCase(), c.id]));
       incoming.forEach(c => { const hit = byName.get((c.name || '').trim().toLowerCase()); if(hit) c.id = hit; });
     }
-    if(mode === 'replace'){
+    if(mode === 'replace' && Array.isArray(p[kind])){
       const keep = new Set(incoming.map(x => x.id));
       state[kind].filter(x => !keep.has(x.id)).forEach(x => jobs.push(() => removeRecord(kind, x.id)));
     }
@@ -1937,6 +1947,284 @@ async function applyImport(mode){
 
 
 // ===================== Corporate UI: navigation, pages and tables =====================
+// ===================== Catering (Qualitest) + Cafeteria stock =====================
+// Data lives in `records` under four new kinds: mealCfg, mealLogs, cafeItems, cafeStock.
+const DOW = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+const CAT_DEFAULT = {id:'qualitest', client:'Qualitest', rate:140, plan:{0:0,1:40,2:50,3:50,4:50,5:40,6:0}, taxPct:0,
+  taxNote:'Supply to an SEZ unit. No GST charged.', lut:''};
+function todayStr(){ const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0'); }
+function shiftDate(s, n){ const [y,m,d] = s.split('-').map(Number); const t = new Date(y, m-1, d+n); return t.getFullYear() + '-' + String(t.getMonth()+1).padStart(2,'0') + '-' + String(t.getDate()).padStart(2,'0'); }
+function shiftMonth(m, n){ const [y,mo] = m.split('-').map(Number); const t = new Date(y, mo-1+n, 1); return t.getFullYear() + '-' + String(t.getMonth()+1).padStart(2,'0'); }
+function monthLabel(m){ const [y,mo] = m.split('-').map(Number); return new Date(y, mo-1, 1).toLocaleDateString('en-IN', {month:'long', year:'numeric'}); }
+function inr2(n){ return '₹' + (Number(n)||0).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}); }
+function inr0(n){ return '₹' + Math.round(Number(n)||0).toLocaleString('en-IN'); }
+function numOrNull(v){ return (v === undefined || v === null || v === '') ? null : Number(v); }
+function kpiBox(icon, label, value, sub){ return `<div class="kpi"><div class="top"><div class="l">${label}</div><div class="ico">${ic(icon)}</div></div><div class="n">${value}</div><div class="x">${sub || ''}</div></div>`; }
+
+// ---------- Catering ----------
+function catCfg(){
+  const c = state.mealCfg.find(x => x.id === 'qualitest');
+  return c ? {...CAT_DEFAULT, ...c, plan:{...CAT_DEFAULT.plan, ...(c.plan || {})}} : {...CAT_DEFAULT, plan:{...CAT_DEFAULT.plan}};
+}
+function catDays(m){
+  const cfg = catCfg(), [y,mo] = m.split('-').map(Number), n = new Date(y, mo, 0).getDate(), today = todayStr(), out = [];
+  for(let d = 1; d <= n; d++){
+    const date = `${m}-${String(d).padStart(2,'0')}`, dow = new Date(y, mo-1, d).getDay();
+    const log = state.mealLogs.find(x => x.id === 'ml-' + date) || null;
+    const p = log ? numOrNull(log.planned) : null;
+    const planned = p !== null ? p : (Number(cfg.plan[dow]) || 0);
+    const sold = log ? numOrNull(log.sold) : null;
+    const unsold = sold !== null ? Math.max(0, planned - sold) : null;
+    out.push({date, dow, log, planned, sold, unsold, amount: unsold !== null ? unsold * cfg.rate : null, missing: planned > 0 && sold === null && date < today});
+  }
+  return out;
+}
+function catTotals(m){
+  const cfg = catCfg(), days = catDays(m), logged = days.filter(x => x.sold !== null);
+  const planned = logged.reduce((a,x) => a + x.planned, 0), sold = logged.reduce((a,x) => a + x.sold, 0), unsold = logged.reduce((a,x) => a + x.unsold, 0);
+  const base = unsold * cfg.rate, tax = Math.round(base * (Number(cfg.taxPct) || 0)) / 100;
+  return {days, logged: logged.length, planned, sold, unsold, base, tax, total: base + tax, missing: days.filter(x => x.missing).length, cfg};
+}
+function catKpiHTML(m){
+  const t = catTotals(m);
+  return `<div class="kpis">
+    ${kpiBox('cal', 'Meals planned', t.planned, `${t.logged} days logged`)}
+    ${kpiBox('users', 'Meals sold', t.sold, 'as noted by Qualitest')}
+    ${kpiBox('box', 'Unsold meals', t.unsold, 'billed to Qualitest')}
+    ${kpiBox('rupee', 'Invoice so far', inr0(t.total), t.tax ? `incl. GST ${inr0(t.tax)}` : `${inr0(t.cfg.rate)} per unsold meal, no GST`)}
+  </div>${t.missing ? `<div class="banner" style="margin-bottom:14px">${t.missing} working day${t.missing === 1 ? ' has' : 's have'} no sold count yet. They are left out of the invoice until filled in.</div>` : ''}`;
+}
+function catRowCells(x, ro){
+  const dis = ro ? 'disabled' : '';
+  const L = x.log || {};
+  return [
+    esc(fmtDate(x.date)),
+    DOW[x.dow],
+    `<input class="cin" type="number" min="0" inputmode="numeric" value="${x.log && numOrNull(L.planned) !== null ? L.planned : x.planned}" ${dis} onchange="saveMealLog('${x.date}','planned',this.value)">`,
+    `<input class="cin" type="number" min="0" inputmode="numeric" value="${x.sold !== null ? x.sold : ''}" placeholder="–" ${dis} onchange="saveMealLog('${x.date}','sold',this.value)">`,
+    `<span id="c-un-${x.date}">${x.unsold !== null ? x.unsold : '–'}</span>`,
+    `<span id="c-am-${x.date}">${x.amount !== null ? inr0(x.amount) : '–'}</span>`,
+    `<input class="cin wide" type="text" value="${escAttr(L.note || '')}" placeholder="Note" ${dis} onchange="saveMealLog('${x.date}','note',this.value)">`
+  ];
+}
+function renderCatering(){
+  const m = state.catMonth || todayStr().slice(0,7), ro = state.readOnly, cfg = catCfg(), t = catTotals(m);
+  const cols = [{h:'Date'},{h:'Day'},{h:'Planned',cls:'num'},{h:'Sold',cls:'num'},{h:'Unsold',cls:'num'},{h:'Amount',cls:'num'},{h:'Note'}];
+  const rows = t.days.map(x => ({cells: catRowCells(x, ro)}));
+  const cfgOpen = state.catCfgOpen;
+  const planInputs = [1,2,3,4,5,6,0].map(d => `<div class="field"><label>${DOW[d]}</label><input id="cfgP${d}" type="number" min="0" value="${cfg.plan[d]}"></div>`).join('');
+  return `
+    <div class="monthnav">
+      <button class="btn btn-ghost sm" onclick="catMove(-1)">&#8592;</button>
+      <b style="min-width:150px; text-align:center; font-size:16px">${esc(monthLabel(m))}</b>
+      <button class="btn btn-ghost sm" onclick="catMove(1)">&#8594;</button>
+      <button class="btn btn-ghost sm" onclick="state.catMonth=todayStr().slice(0,7); render();">This month</button>
+      <div class="grow"></div>
+      <button class="btn btn-ghost sm" onclick="state.catCfgOpen=!state.catCfgOpen; render();">${ic('gear')}Plan &amp; rate</button>
+      <button class="btn btn-primary sm" onclick="state.catInvoice='${m}'; render();">${ic('file')}Invoice</button>
+    </div>
+    ${cfgOpen ? `<div class="tcard" style="padding:18px; margin-bottom:16px">
+      <div style="font-weight:600; margin-bottom:10px">Planned meals per weekday, rate and tax</div>
+      <div class="cfg-grid">${planInputs}</div>
+      <div class="row2" style="margin-top:12px">
+        <div class="field"><label>Rate per unsold meal (₹)</label><input id="cfgRate" type="number" min="0" value="${cfg.rate}"></div>
+        <div class="field"><label>GST % (0 for SEZ supply)</label><input id="cfgTax" type="number" min="0" step="0.01" value="${cfg.taxPct}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Wording on invoice</label><input id="cfgNote" value="${escAttr(cfg.taxNote)}"></div>
+        <div class="field"><label>LUT / GSTIN reference</label><input id="cfgLut" value="${escAttr(cfg.lut)}" placeholder="optional"></div>
+      </div>
+      <div style="display:flex; gap:8px; margin-top:6px"><button class="btn btn-primary sm" ${ro ? 'disabled' : ''} onclick="saveCatCfg()">Save</button><button class="btn btn-ghost sm" onclick="state.catCfgOpen=false; render();">Close</button></div>
+      <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Changing the plan only affects days that have no planned number typed in. Past days you already edited stay as they are.</div>
+    </div>` : ''}
+    <div id="catKpi">${catKpiHTML(m)}</div>
+    ${dtable(cols, rows, emptyBox('cal', 'No days', ''))}
+    <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Enter the number of meals sold each day. Unsold = planned minus sold, billed at ${inr0(cfg.rate)} each. For a holiday, set Planned to 0.</div>`;
+}
+function catMove(n){ state.catMonth = shiftMonth(state.catMonth || todayStr().slice(0,7), n); render(); }
+async function saveMealLog(date, field, val){
+  if(state.readOnly) return;
+  const id = 'ml-' + date, old = state.mealLogs.find(x => x.id === id) || {id, date, client: catCfg().client};
+  const obj = {...old, updatedAt: new Date().toISOString()};
+  obj[field] = field === 'note' ? String(val).trim() : (String(val).trim() === '' ? '' : Math.max(0, parseInt(val, 10) || 0));
+  try{ await upsert('mealLogs', obj); }catch(e){ toast(writeError(e)); }
+  catRefresh();
+}
+function catRefresh(){
+  const m = state.catMonth || todayStr().slice(0,7);
+  catDays(m).forEach(x => {
+    const u = document.getElementById('c-un-' + x.date), a = document.getElementById('c-am-' + x.date);
+    if(u) u.textContent = x.unsold !== null ? x.unsold : '–';
+    if(a) a.textContent = x.amount !== null ? inr0(x.amount) : '–';
+  });
+  const k = document.getElementById('catKpi'); if(k) k.innerHTML = catKpiHTML(m);
+}
+async function saveCatCfg(){
+  const g = id => document.getElementById(id), plan = {};
+  for(let d = 0; d < 7; d++) plan[d] = Math.max(0, parseInt(g('cfgP' + d).value, 10) || 0);
+  const obj = {...catCfg(), id:'qualitest', plan, rate: Math.max(0, Number(g('cfgRate').value) || 0), taxPct: Math.max(0, Number(g('cfgTax').value) || 0), taxNote: g('cfgNote').value.trim(), lut: g('cfgLut').value.trim()};
+  try{ await upsert('mealCfg', obj); state.catCfgOpen = false; toast('Saved.'); }catch(e){ toast(writeError(e)); }
+  render();
+}
+function catInvoiceHTML(m){
+  const t = catTotals(m), cfg = t.cfg, B = 'border:1.5px solid #000;', P = 'padding:7px 9px; font-size:12px;';
+  const [y,mo] = m.split('-').map(Number), last = `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2,'0')}`;
+  const no = 'CAT-' + m.replace('-', '');
+  const annex = t.days.filter(x => x.sold !== null).map(x => `<tr><td style="${B} ${P}">${esc(fmtDate(x.date))}</td><td style="${B} ${P}">${DOW[x.dow]}</td><td style="${B} ${P} text-align:right">${x.planned}</td><td style="${B} ${P} text-align:right">${x.sold}</td><td style="${B} ${P} text-align:right">${x.unsold}</td></tr>`).join('');
+  return `
+  <div style="font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">
+    <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px"><img src="${CX_ICON_URI}" style="height:34px" alt="Cx"><img src="${LOGO_DATA_URI}" style="height:26px" alt="Conx Systems"></div>
+    <div style="font-size:10px; color:#444; margin-bottom:18px">${esc(COMPANY_ADDRESS)}</div>
+    <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:14px">
+      <div style="font-size:22px; font-weight:700; letter-spacing:.5px">INVOICE</div>
+      <div style="text-align:right; font-size:12px; line-height:1.6">Invoice no: <b>${esc(no)}</b><br>Date: <b>${esc(fmtDate(last))}</b></div>
+    </div>
+    <div style="font-size:12px; line-height:1.6; margin-bottom:16px"><b>Bill to:</b> ${esc(cfg.client)}<br><b>Service period:</b> ${esc(monthLabel(m))}<br><b>Service:</b> Cafeteria meals, unsold meals billed as per agreement${cfg.lut ? `<br><b>Ref:</b> ${esc(cfg.lut)}` : ''}</div>
+    <table style="width:100%; border-collapse:collapse; ${B}">
+      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">Description</td><td style="${B} ${P} font-weight:700; text-align:right">Qty</td><td style="${B} ${P} font-weight:700; text-align:right">Rate</td><td style="${B} ${P} font-weight:700; text-align:right">Amount</td></tr>
+      <tr><td style="${B} ${P}">Unsold meals (planned ${t.planned} less sold ${t.sold})</td><td style="${B} ${P} text-align:right">${t.unsold}</td><td style="${B} ${P} text-align:right">${inr2(cfg.rate)}</td><td style="${B} ${P} text-align:right">${inr2(t.base)}</td></tr>
+      ${t.tax ? `<tr><td colspan="3" style="${B} ${P} text-align:right">GST @ ${esc(cfg.taxPct)}%</td><td style="${B} ${P} text-align:right">${inr2(t.tax)}</td></tr>` : ''}
+      <tr><td colspan="3" style="${B} ${P} text-align:right; font-weight:700">Total</td><td style="${B} ${P} text-align:right; font-weight:700">${inr2(t.total)}</td></tr>
+    </table>
+    ${cfg.taxNote ? `<div style="font-size:11px; color:#444; margin-top:8px">${esc(cfg.taxNote)}</div>` : ''}
+    <div style="font-weight:700; font-size:12px; margin:22px 0 6px">Day-wise statement</div>
+    <table style="width:100%; border-collapse:collapse; ${B}">
+      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">Date</td><td style="${B} ${P} font-weight:700">Day</td><td style="${B} ${P} font-weight:700; text-align:right">Planned</td><td style="${B} ${P} font-weight:700; text-align:right">Sold</td><td style="${B} ${P} font-weight:700; text-align:right">Unsold</td></tr>
+      ${annex || `<tr><td colspan="5" style="${B} ${P} color:#999">No days logged yet.</td></tr>`}
+    </table>
+  </div>`;
+}
+function renderCatInvoice(){
+  const m = state.catInvoice;
+  return `
+    <div class="report-overlay">
+      <div class="report-toolbar">
+        <button class="close-btn" onclick="state.catInvoice=null; render();">&#8592;</button>
+        <div class="spacer"></div>
+        <button class="act" onclick="printReport()">Print</button>
+        <button class="act primary" id="pdfBtn" onclick="downloadCatInvoicePDF()">Download PDF</button>
+      </div>
+      <div class="report-scroll"><div class="sheet-wrap" id="sheetWrap"><div class="report-doc" id="certDocEl">${catInvoiceHTML(m)}</div></div></div>
+    </div>`;
+}
+async function downloadCatInvoicePDF(){
+  const m = state.catInvoice; if(!m) return;
+  const btn = document.getElementById('pdfBtn'), label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = 'Making PDF…'; }
+  let host = null;
+  try{
+    await ensurePdfLibs();
+    host = document.createElement('div');
+    host.style.cssText = 'position:absolute; left:-10000px; top:0; width:794px; min-height:1123px; box-sizing:border-box; padding:40px; background:#fff;';
+    host.innerHTML = catInvoiceHTML(m);
+    document.body.appendChild(host);
+    await new Promise(r => setTimeout(r, 120));
+    const canvas = await window.html2canvas(host, {scale: 3, backgroundColor: '#ffffff', useCORS: true, logging: false});
+    const pdf = new window.jspdf.jsPDF({unit: 'mm', format: 'a4', compress: true});
+    const pageW = 210, pageH = 297, imgH = canvas.height * pageW / canvas.width, img = canvas.toDataURL('image/png');
+    const pages = Math.max(1, Math.ceil(imgH / pageH - 0.001));
+    for(let i = 0; i < pages; i++){ if(i > 0) pdf.addPage(); pdf.addImage(img, 'PNG', 0, -i * pageH, pageW, imgH); }
+    await saveFile(`Catering-Invoice-${m}.pdf`, pdf.output('blob'), 'application/pdf');
+  }catch(e){ toast('Could not make the PDF. Check your connection and try again.'); }
+  finally{ if(host) host.remove(); if(btn){ btn.disabled = false; btn.textContent = label; } }
+}
+
+// ---------- Cafeteria stock ----------
+function cafeRowsFor(date){
+  const items = state.cafeItems.filter(i => i.active !== 'No').sort((a,b) => String(a.name).localeCompare(String(b.name)));
+  const recs = state.cafeStock.slice().sort((a,b) => a.date < b.date ? -1 : 1), cur = recs.find(r => r.date === date), today = todayStr();
+  return items.map(it => {
+    let last = Number(it.openingStock) || 0, hist = [];
+    for(const r of recs){
+      if(r.date >= date) break;
+      const x = r.rows && r.rows[it.id];
+      if(!x || numOrNull(x.closing) === null) continue;
+      hist.push(last + (Number(x.purchased) || 0) - Number(x.closing));
+      last = Number(x.closing);
+    }
+    const x = (cur && cur.rows && cur.rows[it.id]) || {};
+    const purchased = Number(x.purchased) || 0, closing = numOrNull(x.closing);
+    const sold = closing === null ? null : last + purchased - closing;
+    const price = Number(it.price) || 0, cost = Number(it.cost) || 0, min = Number(it.minStock) || 0;
+    const recent = hist.slice(-7).filter(v => v >= 0), avg = recent.length ? recent.reduce((a,b) => a + b, 0) / recent.length : 0;
+    const flags = [];
+    if(sold !== null && sold < 0) flags.push(['crit', 'Check: more left than was available']);
+    if(sold !== null && sold > 0 && avg >= 1 && sold > 3 * avg) flags.push(['warn', 'Unusually high sale']);
+    if(closing !== null && closing <= min) flags.push(['crit', 'Low stock']);
+    if(closing === null && date <= today) flags.push(['warn', 'Not entered']);
+    return {it, id: it.id, name: it.name, opening: last, purchased, closing, sold, price, cost, min, value: sold !== null && sold > 0 ? sold * price : 0, margin: sold !== null && sold > 0 ? sold * (price - cost) : 0, flags};
+  });
+}
+function cafeFlagHTML(r){ return r.flags.length ? r.flags.map(f => `<span class="badge ${f[0]}">${f[1]}</span>`).join(' ') : (r.closing !== null ? '<span class="badge ok">OK</span>' : ''); }
+function cafeMonthSales(m){
+  let sales = 0, margin = 0;
+  state.cafeStock.filter(r => r.date && r.date.startsWith(m)).forEach(r => cafeRowsFor(r.date).forEach(x => { sales += x.value; margin += x.margin; }));
+  return {sales, margin};
+}
+function cafeLowItems(){
+  const recs = state.cafeStock.filter(r => r.date).sort((a,b) => a.date < b.date ? -1 : 1), last = recs[recs.length - 1];
+  return last ? cafeRowsFor(last.date).filter(r => r.closing !== null && r.closing <= r.min) : [];
+}
+function cafeKpiHTML(d){
+  const rows = cafeRowsFor(d), mo = cafeMonthSales(d.slice(0,7));
+  const day = rows.reduce((a,r) => a + r.value, 0), bad = rows.filter(r => r.flags.some(f => f[1].startsWith('Check') || f[1].startsWith('Unusually'))).length, low = rows.filter(r => r.flags.some(f => f[1] === 'Low stock')).length;
+  return `<div class="kpis">
+    ${kpiBox('rupee', 'Sales this day', inr0(day), 'at selling price')}
+    ${kpiBox('chart', 'Sales this month', inr0(mo.sales), `margin ${inr0(mo.margin)}`)}
+    ${kpiBox('alert', 'Low stock', low, 'items at or below minimum')}
+    ${kpiBox('eye', 'Numbers to check', bad, 'look off')}
+  </div>`;
+}
+function renderCafe(){
+  const d = state.cafeDate || todayStr(), ro = state.readOnly, dis = ro ? 'disabled' : '';
+  const rows = cafeRowsFor(d);
+  const cols = [{h:'Item'},{h:'Opening',cls:'num'},{h:'Bought today',cls:'num'},{h:'Closing',cls:'num'},{h:'Sold',cls:'num'},{h:'Sales',cls:'num'},{h:'Status'}];
+  const trs = rows.map(r => ({cells: [
+    esc(r.name),
+    `<span id="cf-op-${r.id}">${r.opening}</span>`,
+    `<input class="cin" type="number" min="0" inputmode="numeric" value="${r.purchased || ''}" placeholder="0" ${dis} onchange="saveCafe('${d}','${r.id}','purchased',this.value)">`,
+    `<input class="cin" type="number" min="0" inputmode="numeric" value="${r.closing !== null ? r.closing : ''}" placeholder="–" ${dis} onchange="saveCafe('${d}','${r.id}','closing',this.value)">`,
+    `<span id="cf-so-${r.id}">${r.sold !== null ? r.sold : '–'}</span>`,
+    `<span id="cf-va-${r.id}">${r.sold !== null ? inr0(r.value) : '–'}</span>`,
+    `<span id="cf-fl-${r.id}">${cafeFlagHTML(r)}</span>`
+  ]}));
+  const items = state.cafeItems.slice().sort((a,b) => String(a.name).localeCompare(String(b.name)));
+  const icols = [{h:'Item'},{h:'Cost',cls:'num'},{h:'Selling price',cls:'num'},{h:'Minimum stock',cls:'num'},{h:'Starting stock',cls:'num'},{h:'Active'}];
+  const irows = items.map(i => ({click: ro ? '' : `openModal('cafeItem', ${escAttr(i)}, false)`, cells: [esc(i.name), inr0(i.cost), inr0(i.price), esc(i.minStock || 0), esc(i.openingStock || 0), i.active === 'No' ? 'No' : 'Yes']}));
+  return `
+    <div class="monthnav">
+      <button class="btn btn-ghost sm" onclick="cafeMove(-1)">&#8592;</button>
+      <input type="date" class="cin wide" style="width:170px; text-align:center" value="${d}" onchange="state.cafeDate=this.value||todayStr(); render();">
+      <button class="btn btn-ghost sm" onclick="cafeMove(1)">&#8594;</button>
+      <button class="btn btn-ghost sm" onclick="state.cafeDate=todayStr(); render();">Today</button>
+    </div>
+    <div id="cafeKpi">${cafeKpiHTML(d)}</div>
+    ${dtable(cols, trs, emptyBox('box', 'No items yet', 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
+    <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Sold = opening + bought today − closing. Opening is yesterday's closing.</div>
+    <div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${ro ? '' : `<button class="btn btn-tonal sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}New item</button>`}</div>
+    ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`;
+}
+function cafeMove(n){ state.cafeDate = shiftDate(state.cafeDate || todayStr(), n); render(); }
+async function saveCafe(date, itemId, field, val){
+  if(state.readOnly) return;
+  const id = 'cs-' + date, old = state.cafeStock.find(x => x.id === id) || {id, date, rows:{}};
+  const rows = {...(old.rows || {})}, row = {...(rows[itemId] || {})};
+  row[field] = String(val).trim() === '' ? '' : Math.max(0, Number(val) || 0);
+  rows[itemId] = row;
+  try{ await upsert('cafeStock', {...old, rows, updatedAt: new Date().toISOString()}); }catch(e){ toast(writeError(e)); }
+  cafeRefresh();
+}
+function cafeRefresh(){
+  const d = state.cafeDate || todayStr(), set = (id, v) => { const e = document.getElementById(id); if(e) e.textContent = v; };
+  cafeRowsFor(d).forEach(r => {
+    set('cf-op-' + r.id, r.opening);
+    set('cf-so-' + r.id, r.sold !== null ? r.sold : '–');
+    set('cf-va-' + r.id, r.sold !== null ? inr0(r.value) : '–');
+    const f = document.getElementById('cf-fl-' + r.id); if(f) f.innerHTML = cafeFlagHTML(r);
+  });
+  const k = document.getElementById('cafeKpi'); if(k) k.innerHTML = cafeKpiHTML(d);
+}
+
 function NAV(){
   const client = state.role === 'client';
   const g = [
@@ -1945,6 +2233,7 @@ function NAV(){
     {label: client ? 'My Account' : 'Customers', items:[['clients', client ? 'Company Profile' : 'Clients','users'],['contracts','AMC Contracts','shield']]},
     {label:'Assets & Compliance', items:[['assets','Asset Register','box'],['certificates','FE Certificates','flame']]}
   ];
+  if(!client) g.push({label:'Catering & Cafe', items:[['catering','Catering','cal'],['cafe','Cafeteria Stock','box']]});
   if(!client) g.push({label:'Administration', items:[['access','Users & Access','key'],['settings','Data & Settings','db']]});
   return g;
 }
@@ -1953,16 +2242,18 @@ function tabsFor(){ return navItems(); }
 function groupOf(id){ const g = NAV().find(x => x.items.some(i => i[0] === id)); return g ? g.label : ''; }
 const TITLES = {overview:'Dashboard', tickets:'Service Tickets', reports:'Service Reports', schedule:'PM Schedule',
   get clients(){ return state.role === 'client' ? 'Company Profile' : 'Clients'; }, contracts:'AMC Contracts', assets:'Asset Register',
-  certificates:'FE Certificates', access:'Users & Access', settings:'Data & Settings'};
-const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate'};
+  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', access:'Users & Access', settings:'Data & Settings'};
+const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item'};
 function tabCount(id){
   if(id === 'tickets'){ const n = scoped(state.tickets).filter(t => t.status !== 'Resolved').length; return n || ''; }
+  if(id === 'cafe'){ const n = cafeLowItems().length; return n || ''; }
   if(id === 'schedule'){ const n = visitsToDo().filter(x => x.v.status !== 'soon').length; return n || ''; }
   return '';
 }
 function navAlert(id){
   if(id === 'tickets') return scoped(state.tickets).some(t => t.status !== 'Resolved' && t.priority === 'High');
   if(id === 'schedule') return visitsToDo().some(x => x.v.status === 'overdue');
+  if(id === 'cafe') return cafeLowItems().length > 0;
   return false;
 }
 function currentClientId(){
@@ -2008,10 +2299,11 @@ function handleAdd(){
   else if(state.tab === 'reports' || state.tab === 'overview') openModal('reportForm', {}, true);
   else if(state.tab === 'assets') openModal('asset', {}, true);
   else if(state.tab === 'certificates') openModal('certForm', newCert(), true);
+  else if(state.tab === 'cafe') openModal('cafeItem', {active:'Yes'}, true);
 }
 // Live updates must never wipe a form someone is filling in
 function softRender(){
-  if(state.modal || state.dataOpen || state.reportView || state.certView) return;
+  if(state.modal || state.dataOpen || state.reportView || state.certView || state.catInvoice) return;
   const a = document.activeElement;
   if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest && a.closest('#main') && a.id !== 'searchInput') return;
   render();
@@ -2049,6 +2341,8 @@ function pageSub(){
   if(t === 'schedule'){ const v = visitsToDo(); return `${v.filter(x=>x.v.status==='overdue').length} overdue · ${v.filter(x=>x.v.status==='due').length} due now · ${v.filter(x=>x.v.status==='soon').length} coming up`; }
   if(t === 'assets') return `${scoped(state.assets).reduce((n,a) => n + (a.status !== 'Removed' ? assetQty(a) : 0), 0)} units across ${new Set(scoped(state.assets).map(a => (a.client||'') + '|' + (a.site||''))).size} sites`;
   if(t === 'certificates') return `${scoped(state.certificates).length} fire-extinguisher certificates`;
+  if(t === 'catering') return `${catCfg().client} · unsold meals billed at ${inr0(catCfg().rate)} each`;
+  if(t === 'cafe') return `${state.cafeItems.filter(i => i.active !== 'No').length} items · daily closing stock`;
   if(t === 'access') return 'Client logins and staff permissions';
   if(t === 'settings') return 'Backup, import, monthly email and AI settings';
   return '';
@@ -2130,9 +2424,11 @@ function render(){
     ${state.modal ? renderModal() : ''}
     ${state.reportView ? renderReportPreview() : ''}
     ${state.certView ? renderCertPreview() : ''}
+    ${state.catInvoice ? renderCatInvoice() : ''}
   `;
   if(state.reportView){ fitSheet(); setTimeout(() => { if(state.reportView) fitSheet(); }, 250); }
   if(state.certView){ fitSheet(); setTimeout(() => { if(state.certView) fitSheet(); }, 250); }
+  if(state.catInvoice){ fitSheet(); setTimeout(() => { if(state.catInvoice) fitSheet(); }, 250); }
   runVisuals();
   if(state.modal){ const ci = document.querySelector('.modal form [name="client"]'); if(ci) onClientInput(ci); }
 }
@@ -2147,6 +2443,8 @@ function renderTab(){
     case 'schedule': return renderSchedule();
     case 'assets': return renderAssets();
     case 'certificates': return renderCertificates();
+    case 'catering': return state.role === 'staff' ? renderCatering() : '';
+    case 'cafe': return state.role === 'staff' ? renderCafe() : '';
     case 'access': return state.role === 'staff' ? renderAccess() : '';
     case 'settings': return state.role === 'staff' ? renderSettings() : '';
   }
@@ -2830,6 +3128,19 @@ function renderModal(){
       </div>
       <div class="field"><label>Condition</label>${seg('status', ASSET_STATUS, data.status || 'Working')}</div>
       <div class="field"><label>Notes${OPT}</label><textarea name="notes">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'cafeItem'){
+    title = isNew ? 'New cafeteria item' : 'Cafeteria item';
+    fields = `
+      <div class="field"><label>Item name${REQ}</label><input name="name" value="${esc(data.name)}" placeholder="e.g. Maggi"></div>
+      <div class="row2">
+        <div class="field"><label>Cost price (₹)</label><input name="cost" type="number" min="0" step="0.01" value="${esc(data.cost)}"></div>
+        <div class="field"><label>Selling price (₹)</label><input name="price" type="number" min="0" step="0.01" value="${esc(data.price)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Minimum stock (alert at or below)</label><input name="minStock" type="number" min="0" value="${esc(data.minStock)}"></div>
+        <div class="field"><label>Starting stock (first day only)</label><input name="openingStock" type="number" min="0" value="${esc(data.openingStock)}"></div>
+      </div>
+      <div class="field"><label>Active</label>${seg('active', ['Yes','No'], data.active === 'No' ? 'No' : 'Yes')}</div>`;
   } else if(type === 'note'){
     title = isNew ? 'New login or note' : (ro ? 'Login & note' : 'Edit login or note');
     sub = isNew ? '' : [data.client, data.site].filter(Boolean).join(' · ');
@@ -2969,7 +3280,7 @@ function undoable(kind, rec, label){
     catch(e){ toast(writeError(e)); }
   });
 }
-const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report'};
+const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item'};
 function deleteCurrent(){
   const {type, data} = state.modal;
   const label = KIND_LABEL[type] || 'Record', kind = KIND_OF[type];
