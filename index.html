@@ -538,6 +538,7 @@
   .cin{width:88px; min-height:38px; padding:6px 10px; border-radius:var(--r-sm); border:1px solid var(--line-strong); background:var(--surface); font:inherit; font-size:14px; text-align:right; color:var(--text);}
   .cin.wide{width:100%; min-width:120px; text-align:left;}
   .cin:focus{outline:2px solid var(--brand-200); border-color:var(--brand);}
+  @media print{ .noprint{display:none !important;} }
   .monthnav{display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:16px;}
   .cfg-grid{display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(90px,1fr));}
 </style>
@@ -603,8 +604,8 @@ let state = {
 
 // ---- Data layer: Supabase (Postgres + Realtime + Auth) ----
 const CORE_KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
-const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock', 'esMembers', 'esPasses', 'esAggregators'];
-const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses'};
+const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock', 'esMembers', 'esPasses', 'esAggregators', 'esInvoices', 'esPayments', 'esCfg'];
+const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses', esInvoice:'esInvoices', esPayment:'esPayments'};
 KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 let SB = null, SAMPLE = null, DOWNLOADS = null;
 const firstSeen = new Set();
@@ -893,7 +894,9 @@ const REQUIRED_FIELDS = {
   certForm: [['client','Client'], ['site','Site'], ['certNo','Certificate no.']],
   cafeItem: [['name','Item name']],
   esMember: [['type','Type']],
-  esPass: [['date','Date']]
+  esPass: [['date','Date']],
+  esInvoice: [['party','Billed to']],
+  esPayment: [['date','Date']]
 };
 
 async function submitModal(e){
@@ -906,9 +909,21 @@ async function submitModal(e){
   const {type, isNew} = state.modal;
   if(type === 'contract'){ obj.systemTypes = fd.getAll('systemTypes'); obj.systemType = obj.systemTypes.join(', '); }
   if(type === 'certForm'){ obj.rows = gatherCylinders(form); }
-  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass') Object.assign(obj, {...state.modal.data, ...obj});
+  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass' || type === 'esPayment') Object.assign(obj, {...state.modal.data, ...obj});
   if(type === 'esPass'){ obj.gst = Math.round((Number(obj.amount) || 0) * ES_GST) / 100; obj.total = esTotal(obj.amount); obj.amount = Number(obj.amount) || 0; }
   if(type === 'esMember' && obj.depositStatus !== 'refunded') delete obj.refundDate;
+  if(type === 'esPayment'){
+    const inv = state.esInvoices.find(x => x.id === obj.invoiceId), amt = Number(obj.amount) || 0;
+    if(!inv || amt <= 0 || amt > esBalance(inv) + 0.01){ state.modal.data = {...state.modal.data, ...obj}; state.modal.error = !inv ? 'Invoice not found.' : amt <= 0 ? 'Enter an amount above zero.' : 'That is more than the balance of ' + inr2(esBalance(inv)) + '.'; render(); return; }
+    obj.amount = amt; obj.by = state.userEmail || ''; obj.at = new Date().toISOString();
+  }
+  if(type === 'esInvoice'){
+    const lines = [1,2,3].map(n => ({desc: obj['l' + n + 'd'], qty: obj['l' + n + 'q'], rate: obj['l' + n + 'r']})).filter(l => (l.desc || '').trim() && Number(l.rate) > 0);
+    if(!lines.length){ state.modal.data = {...state.modal.data, ...obj}; state.modal.error = 'Add at least one line with a description and a rate.'; render(); return; }
+    const inv = esBuildInvoice({kind: state.modal.data.memberId ? 'member' : 'manual', party: obj.party, memberId: state.modal.data.memberId, gstin: obj.gstin, contact: obj.contact, date: obj.date || todayStr(), dueDate: obj.dueDate, note: obj.note, lines});
+    for(const k of Object.keys(obj)) delete obj[k];
+    Object.assign(obj, inv);
+  }
 
   const reqs = REQUIRED_FIELDS[type] || [];
   const missing = reqs.filter(([key]) => !(obj[key] || '').trim()).map(([,label]) => label);
@@ -1551,7 +1566,7 @@ function fitSheet(){
   wrap.style.width = Math.round(794 * k) + 'px';
   wrap.style.height = Math.round(doc.offsetHeight * k) + 'px';
 }
-window.addEventListener('resize', () => { if(state.reportView || state.certView || state.catInvoice) fitSheet(); });
+window.addEventListener('resize', () => { if(state.reportView || state.certView || state.catInvoice || state.esInvView) fitSheet(); });
 
 function printReport(){
   // Opens the device's print sheet: AirPrint on iPad/iPhone, the system print dialog on a computer.
@@ -1886,7 +1901,8 @@ async function exportBackup(){
     app: 'conx-ops', version: 1, exportedAt: new Date().toISOString(),
     contracts: state.contracts, clients: state.clients, tickets: state.tickets, reports: state.reports, assets: state.assets, notes: state.notes, certificates: state.certificates,
     mealCfg: state.mealCfg, mealLogs: state.mealLogs, cafeItems: state.cafeItems, cafeStock: state.cafeStock,
-    esMembers: state.esMembers, esPasses: state.esPasses, esAggregators: state.esAggregators
+    esMembers: state.esMembers, esPasses: state.esPasses, esAggregators: state.esAggregators,
+    esInvoices: state.esInvoices, esPayments: state.esPayments, esCfg: state.esCfg
   };
   const ok = await saveFile(`conx-ops-backup-${stamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
   if(ok){ state.dataMsg = {kind:'ok', text:'Backup saved. Keep a copy somewhere safe, such as iCloud Drive.'}; render(); }
@@ -1917,7 +1933,7 @@ function handleImportFile(e){
       if(!d || d.app !== 'conx-ops') throw new Error('notbackup');
       const pick = k => Array.isArray(d[k]) ? d[k] : [];
       state.importPending = {exportedAt: d.exportedAt, contracts: pick('contracts'), clients: pick('clients'), tickets: pick('tickets'), reports: pick('reports'), assets: pick('assets'), notes: pick('notes'), certificates: pick('certificates')};
-      ['mealCfg','mealLogs','cafeItems','cafeStock','esMembers','esPasses','esAggregators'].forEach(k => { if(Array.isArray(d[k])) state.importPending[k] = d[k]; });
+      ['mealCfg','mealLogs','cafeItems','cafeStock','esMembers','esPasses','esAggregators','esInvoices','esPayments','esCfg'].forEach(k => { if(Array.isArray(d[k])) state.importPending[k] = d[k]; });
       state.dataMsg = null;
     }catch(err){
       state.importPending = null;
@@ -2441,6 +2457,247 @@ function renderEcoPasses(){
 }
 function esGstLive(){ const a = document.getElementById('esAmt'), t = document.getElementById('esTot'); if(a && t) t.textContent = inr2(esTotal(a.value)); }
 
+// ===================== EcoSpace invoices and payments =====================
+// Kinds: esInvoices, esPayments (never deleted: reversed with a note), esCfg (billing details).
+function esCfg(){ const c = state.esCfg.find(x => x.id === 'main'); return {id:'main', name:'EcoSpace', address:'', gstin:'', sac:'997212', prefix:'ES', bank:'', ...(c || {})}; }
+function esFY(date){ const [y,m] = String(date).split('-').map(Number); const s = m >= 4 ? y : y - 1; return s + '-' + String((s + 1) % 100).padStart(2, '0'); }
+function esNextNo(date){
+  const pre = `${esCfg().prefix}/${esFY(date)}/`; let max = 0;
+  state.esInvoices.forEach(i => { if(String(i.no).startsWith(pre)) max = Math.max(max, parseInt(String(i.no).slice(pre.length), 10) || 0); });
+  return pre + String(max + 1).padStart(4, '0');
+}
+function esPaid(inv){ return Math.round(state.esPayments.filter(p => p.invoiceId === inv.id).reduce((a, p) => a + (Number(p.amount) || 0), 0) * 100) / 100; }
+function esBalance(inv){ return inv.status === 'Cancelled' ? 0 : Math.round(((Number(inv.total) || 0) - esPaid(inv)) * 100) / 100; }
+function esInvStatus(inv){
+  if(inv.status === 'Cancelled') return 'Cancelled';
+  const paid = esPaid(inv), tot = Number(inv.total) || 0;
+  if(tot > 0 && paid >= tot - 0.01) return 'Paid';
+  if(paid > 0.005) return 'Part paid';
+  return 'Unpaid';
+}
+function esOverdue(inv){ return inv.status !== 'Cancelled' && esBalance(inv) > 0.01 && inv.dueDate && inv.dueDate < todayStr(); }
+function esInvBadge(inv){
+  const s = esInvStatus(inv), od = esOverdue(inv);
+  const cls = s === 'Paid' ? 'ok' : s === 'Cancelled' ? '' : od ? 'crit' : 'warn';
+  return `<span class="badge ${cls}">${s}</span>${od ? ' <span class="badge crit">Overdue</span>' : ''}`;
+}
+function esBuildInvoice(o){
+  const lines = (o.lines || []).map(l => ({desc: l.desc, qty: Number(l.qty) || 1, rate: Number(l.rate) || 0, amount: Math.round((Number(l.qty) || 1) * (Number(l.rate) || 0) * 100) / 100}));
+  const base = Math.round(lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;
+  const gst = Math.round(base * ES_GST) / 100;
+  const date = o.date || todayStr();
+  return {id: 'es-inv-' + cid(), no: esNextNo(date), kind: o.kind || 'member', party: o.party || '', memberId: o.memberId || '', aggregator: o.aggregator || '', gstin: o.gstin || '', contact: o.contact || '',
+    date, dueDate: o.dueDate || shiftDate(date, 7), period: o.period || '', lines, base, gstPct: ES_GST, gst, total: Math.round((base + gst) * 100) / 100, note: o.note || '',
+    createdAt: new Date().toISOString(), createdBy: state.userEmail || ''};
+}
+async function esSaveInvoice(o){ const inv = esBuildInvoice(o); await upsert('esInvoices', inv); return inv; }
+
+// ----- bulk plans -----
+function esMonthlyPlan(month){
+  const first = month + '-01', last = shiftDate(shiftMonth(month, 1) + '-01', -1), out = [];
+  state.esMembers.forEach(m => {
+    if(m.type !== 'cabin' && m.type !== 'desk') return;
+    if(m.status === 'Cancelled' || m.status === 'Ended' || m.dateCheck) return;
+    const rent = Number(m.rent) || 0; if(!rent) return;
+    if(m.start && m.start > last) return;
+    if(m.end && m.end < first) return;
+    if(state.esInvoices.some(i => i.memberId === m.id && i.period === month && i.kind === 'member' && i.status !== 'Cancelled')) return;
+    out.push({m, amount: rent});
+  });
+  return out;
+}
+function esAggRate(m){ const a = state.esAggregators.find(x => x.name === m.aggregator); return Number(m.rent) || (a && a.rates && Number(a.rates[m.purpose])) || 0; }
+function esAggPlan(month){
+  const groups = {}, skipped = [];
+  state.esMembers.forEach(m => {
+    if(m.type !== 'virtual' || !m.aggregator || /direct/i.test(m.aggregator)) return;
+    if(m.status === 'Cancelled' || m.status === 'Ended') return;
+    if(!m.start || !m.start.startsWith(month)) return;
+    if(m.dateCheck){ skipped.push(m); return; }
+    const rate = esAggRate(m); if(!rate){ skipped.push(m); return; }
+    (groups[m.aggregator] = groups[m.aggregator] || []).push({m, rate});
+  });
+  const out = Object.entries(groups).filter(([ag]) => !state.esInvoices.some(i => i.kind === 'aggregator' && i.aggregator === ag && i.period === month && i.status !== 'Cancelled'))
+    .map(([ag, list]) => ({ag, list, amount: list.reduce((a, x) => a + x.rate, 0)}));
+  return {out, skipped};
+}
+function esBulkMember(){
+  const month = state.esMonth || todayStr().slice(0, 7), plan = esMonthlyPlan(month);
+  if(!plan.length){ toast('Nothing to create. Every active cabin and desk already has an invoice for ' + monthLabel(month) + '.'); return; }
+  const base = plan.reduce((a, x) => a + x.amount, 0);
+  showConfirm({title:`Create ${plan.length} invoice${plan.length === 1 ? '' : 's'} for ${monthLabel(month)}?`, message:`One for each active cabin and desk, ${inr0(base)} before GST, ${inr0(esTotal(base))} with GST. You can cancel any invoice afterwards.`, confirmLabel:'Create invoices', danger:false,
+    onConfirm: async () => {
+      let n = 0;
+      for(const x of plan){
+        try{ await esSaveInvoice({kind:'member', party: esName(x.m), memberId: x.m.id, gstin: x.m.gstin, contact: x.m.client, date: month + '-01', period: month,
+          lines:[{desc: `${ES_TYPES[x.m.type]}${x.m.space ? ' ' + x.m.space : ''}${(Number(x.m.seats) > 1) ? ' (' + x.m.seats + ' seats)' : ''}, ${monthLabel(month)}`, qty:1, rate:x.amount}]}); n++; }
+        catch(e){ toast(writeError(e)); break; }
+      }
+      toast(n + ' invoice' + (n === 1 ? '' : 's') + ' created.'); render();
+    }});
+}
+function esBulkAgg(){
+  const month = state.esMonth || todayStr().slice(0, 7), {out, skipped} = esAggPlan(month);
+  if(!out.length){ toast('Nothing to create for ' + monthLabel(month) + (skipped.length ? `. ${skipped.length} booking(s) skipped because of unconfirmed dates or a missing price.` : '.')); return; }
+  const base = out.reduce((a, x) => a + x.amount, 0);
+  showConfirm({title:`Create ${out.length} aggregator invoice${out.length === 1 ? '' : 's'} for ${monthLabel(month)}?`, message:`${out.map(x => x.ag + ' (' + x.list.length + ')').join(', ')}. ${inr0(base)} before GST. ${skipped.length ? skipped.length + ' booking(s) skipped for unconfirmed dates or no price.' : ''}`, confirmLabel:'Create invoices', danger:false,
+    onConfirm: async () => {
+      let n = 0;
+      for(const g of out){
+        try{ await esSaveInvoice({kind:'aggregator', party: g.ag, aggregator: g.ag, date: month + '-' + '01', period: month, dueDate: shiftDate(month + '-01', 15),
+          lines: g.list.map(x => ({desc: `${x.m.company || x.m.client}${x.m.purpose ? ' - ' + x.m.purpose : ''}${x.m.bookingId ? ' (' + x.m.bookingId + ')' : ''}`, qty:1, rate:x.rate}))}); n++; }
+        catch(e){ toast(writeError(e)); break; }
+      }
+      toast(n + ' invoice' + (n === 1 ? '' : 's') + ' created.'); render();
+    }});
+}
+function esInvoiceFromMember(id){
+  const m = state.esMembers.find(x => x.id === id); if(!m) return;
+  state.modal = {type:'esInvoice', isNew:true, data:{party: esName(m), memberId: m.id, gstin: m.gstin || '', contact: m.client || '', date: todayStr(),
+    l1d: `${ES_TYPES[m.type]}${m.purpose ? ' - ' + m.purpose : ''}${m.start && m.end ? ' (' + fmtDate(m.start) + ' to ' + fmtDate(m.end) + ')' : ''}`, l1q: 1, l1r: Number(m.rent) || ''}};
+  render();
+}
+
+// ----- list page -----
+function esInvList(){
+  const q = (state.q || '').toLowerCase(), f = state.filter || 'all';
+  return state.esInvoices.filter(i => {
+    const s = esInvStatus(i);
+    if(f === 'unpaid' && !(s === 'Unpaid' || s === 'Part paid')) return false;
+    if(f === 'overdue' && !esOverdue(i)) return false;
+    if(f === 'paid' && s !== 'Paid') return false;
+    if(f === 'cancelled' && s !== 'Cancelled') return false;
+    return !q || [i.no, i.party, i.aggregator, i.period].some(x => String(x || '').toLowerCase().includes(q));
+  }).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.no).localeCompare(String(a.no)));
+}
+function esInvoicesHTML(){
+  const list = esInvList().slice(0, 300);
+  const cols = [{h:'Invoice'},{h:'Billed to'},{h:'Date'},{h:'Total',cls:'num'},{h:'Balance',cls:'num'},{h:'Status'}];
+  const rows = list.map(i => ({click: `state.esInvView='${i.id}'; render();`, cells: [`<div class="cm">${esc(i.no)}</div><div class="s">${esc(i.kind === 'aggregator' ? 'Aggregator' : i.kind === 'pass' ? 'Day pass' : 'Member')}${i.period ? ' · ' + esc(i.period) : ''}</div>`,
+    esc(i.party), esc(fmtDate(i.date)), inr0(i.total), esBalance(i) > 0.01 ? inr0(esBalance(i)) : '–', esInvBadge(i)]}));
+  return dtable(cols, rows, emptyBox('file', 'No invoices yet', 'Use Monthly member invoices to bill all cabins and desks at once.'), `${list.length} shown`);
+}
+function renderEcoInvoices(){
+  const all = state.esInvoices.filter(i => i.status !== 'Cancelled'), mon = todayStr().slice(0, 7);
+  const billed = all.filter(i => (i.date || '').startsWith(mon)).reduce((a, i) => a + i.total, 0);
+  const coll = state.esPayments.filter(p => (p.date || '').startsWith(mon)).reduce((a, p) => a + (Number(p.amount) || 0), 0);
+  const out = all.reduce((a, i) => a + Math.max(0, esBalance(i)), 0), od = all.filter(esOverdue);
+  const month = state.esMonth || mon, cfg = esCfg();
+  const byParty = {}; all.forEach(i => { const b = esBalance(i); if(b > 0.01) byParty[i.party] = (byParty[i.party] || 0) + b; });
+  const top = Object.entries(byParty).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const filters = [['all','All',state.esInvoices.length],['unpaid','Unpaid',all.filter(i => ['Unpaid','Part paid'].includes(esInvStatus(i))).length],['overdue','Overdue',od.length],['paid','Paid',all.filter(i => esInvStatus(i) === 'Paid').length],['cancelled','Cancelled',state.esInvoices.length - all.length]];
+  return `
+    <div class="kpis">
+      ${kpiBox('file', 'Billed this month', inr0(billed), 'with GST')}
+      ${kpiBox('rupee', 'Collected this month', inr0(coll), 'payments received')}
+      ${kpiBox('alert', 'Outstanding', inr0(out), `${all.filter(i => esBalance(i) > 0.01).length} invoices`)}
+      ${kpiBox('cal', 'Overdue', od.length, inr0(od.reduce((a, i) => a + esBalance(i), 0)))}
+    </div>
+    <div class="monthnav">
+      <button class="btn btn-ghost sm" onclick="state.esMonth=shiftMonth(state.esMonth||todayStr().slice(0,7),-1); render();">&#8592;</button>
+      <b style="min-width:150px; text-align:center">${esc(monthLabel(month))}</b>
+      <button class="btn btn-ghost sm" onclick="state.esMonth=shiftMonth(state.esMonth||todayStr().slice(0,7),1); render();">&#8594;</button>
+      <div class="grow"></div>
+      <button class="btn btn-tonal sm" onclick="esBulkMember()">Monthly member invoices</button>
+      <button class="btn btn-tonal sm" onclick="esBulkAgg()">Aggregator invoices</button>
+      <button class="btn btn-ghost sm" onclick="state.esCfgOpen=!state.esCfgOpen; render();">${ic('gear')}Billing details</button>
+    </div>
+    ${state.esCfgOpen ? `<div class="tcard" style="padding:18px; margin-bottom:16px">
+      <div style="font-weight:600; margin-bottom:10px">Details printed on every invoice</div>
+      <div class="row2"><div class="field"><label>Business name</label><input id="ecName" value="${escAttr(cfg.name)}"></div><div class="field"><label>GSTIN</label><input id="ecGstin" value="${escAttr(cfg.gstin)}"></div></div>
+      <div class="field"><label>Address</label><input id="ecAddr" value="${escAttr(cfg.address)}"></div>
+      <div class="row2"><div class="field"><label>SAC code</label><input id="ecSac" value="${escAttr(cfg.sac)}"></div><div class="field"><label>Invoice prefix</label><input id="ecPre" value="${escAttr(cfg.prefix)}"></div></div>
+      <div class="field"><label>Bank / UPI details</label><textarea id="ecBank" rows="2">${esc(cfg.bank)}</textarea></div>
+      <div style="display:flex; gap:8px"><button class="btn btn-primary sm" onclick="saveEsCfg()">Save</button><button class="btn btn-ghost sm" onclick="state.esCfgOpen=false; render();">Close</button></div>
+      <div style="font-size:12.5px; color:var(--dim); margin-top:8px">Please confirm the SAC code with your accountant. Invoice numbers run ${esc(cfg.prefix)}/${esFY(todayStr())}/0001 and continue.</div>
+    </div>` : ''}
+    ${top.length ? `<div style="font-size:13px; color:var(--dim); margin-bottom:12px">Most outstanding: ${top.map(([p, b]) => `<b>${esc(p)}</b> ${inr0(b)}`).join(' · ')}</div>` : ''}
+    ${listToolbar(filters)}<div id="listArea">${esInvoicesHTML()}</div>`;
+}
+async function saveEsCfg(){
+  const g = id => document.getElementById(id).value.trim();
+  try{ await upsert('esCfg', {...esCfg(), name: g('ecName') || 'EcoSpace', gstin: g('ecGstin'), address: g('ecAddr'), sac: g('ecSac'), prefix: (g('ecPre') || 'ES').replace(/[^A-Za-z0-9]/g, ''), bank: g('ecBank')}); state.esCfgOpen = false; toast('Saved.'); }catch(e){ toast(writeError(e)); }
+  render();
+}
+
+// ----- invoice document + view -----
+function esInvoiceHTML(inv){
+  const cfg = esCfg(), B = 'border:1.5px solid #000;', P = 'padding:7px 9px; font-size:12px;', pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const bal = esBalance(inv);
+  return `<div style="font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">
+    <div style="display:flex; justify-content:space-between; margin-bottom:18px"><div><div style="font-size:22px; font-weight:700">${esc(cfg.name)}</div>
+      <div style="font-size:10.5px; color:#444; line-height:1.5; max-width:380px">${esc(cfg.address)}</div>${cfg.gstin ? `<div style="font-size:11px; margin-top:3px"><b>GSTIN:</b> ${esc(cfg.gstin)}</div>` : ''}</div>
+      <div style="text-align:right"><div style="font-size:20px; font-weight:700; letter-spacing:.5px">TAX INVOICE</div>${inv.status === 'Cancelled' ? '<div style="color:#b00020; font-weight:700">CANCELLED</div>' : ''}</div></div>
+    <div style="display:flex; justify-content:space-between; font-size:12px; line-height:1.6; margin-bottom:16px">
+      <div><b>Bill to:</b> ${esc(inv.party)}${inv.contact && inv.contact !== inv.party ? '<br>Attn: ' + esc(inv.contact) : ''}${inv.gstin ? '<br><b>GSTIN:</b> ' + esc(inv.gstin) : ''}</div>
+      <div style="text-align:right">Invoice no: <b>${esc(inv.no)}</b><br>Date: <b>${esc(fmtDate(inv.date))}</b><br>Due: <b>${esc(fmtDate(inv.dueDate))}</b></div></div>
+    <table style="width:100%; border-collapse:collapse; ${B}">
+      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">#</td><td style="${B} ${P} font-weight:700">Description</td><td style="${B} ${P} font-weight:700">SAC</td><td style="${B} ${P} font-weight:700; text-align:right">Qty</td><td style="${B} ${P} font-weight:700; text-align:right">Rate</td><td style="${B} ${P} font-weight:700; text-align:right">Amount</td></tr>
+      ${inv.lines.map((l, i) => `<tr><td style="${B} ${P}">${i + 1}</td><td style="${B} ${P}">${esc(l.desc)}</td><td style="${B} ${P}">${esc(cfg.sac)}</td><td style="${B} ${P} text-align:right">${l.qty}</td><td style="${B} ${P} text-align:right">${inr2(l.rate)}</td><td style="${B} ${P} text-align:right">${inr2(l.amount)}</td></tr>`).join('')}
+      <tr><td colspan="5" style="${B} ${P} text-align:right">Total before GST</td><td style="${B} ${P} text-align:right">${inr2(inv.base)}</td></tr>
+      <tr><td colspan="5" style="${B} ${P} text-align:right">GST @ ${inv.gstPct}%</td><td style="${B} ${P} text-align:right">${inr2(inv.gst)}</td></tr>
+      <tr><td colspan="5" style="${B} ${P} text-align:right; font-weight:700">Total</td><td style="${B} ${P} text-align:right; font-weight:700">${inr2(inv.total)}</td></tr>
+    </table>
+    ${pays.length ? `<div style="font-size:12px; margin-top:14px"><b>Payments received</b>${pays.map(p => `<div>${esc(fmtDate(p.date))} · ${esc(p.mode || '')}${p.ref ? ' · ' + esc(p.ref) : ''}: ${inr2(p.amount)}${Number(p.amount) < 0 ? ' (reversal)' : ''}</div>`).join('')}<div style="margin-top:4px"><b>Balance due: ${inr2(bal)}</b></div></div>` : ''}
+    ${inv.note ? `<div style="font-size:11.5px; margin-top:12px">${esc(inv.note)}</div>` : ''}
+    ${cfg.bank ? `<div style="font-size:11.5px; margin-top:14px; white-space:pre-line"><b>Pay to:</b> ${esc(cfg.bank)}</div>` : ''}
+    <div style="font-size:10.5px; color:#666; margin-top:22px">This is a computer generated invoice.</div></div>`;
+}
+function renderEsInvoice(){
+  const inv = state.esInvoices.find(x => x.id === state.esInvView); if(!inv) return '';
+  const pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.at).localeCompare(String(b.at)));
+  const reversed = new Set(state.esPayments.filter(p => p.reverses).map(p => p.reverses)), can = !state.readOnly && inv.status !== 'Cancelled';
+  return `
+    <div class="report-overlay">
+      <div class="report-toolbar">
+        <button class="close-btn" onclick="state.esInvView=null; render();">&#8592;</button>
+        <div class="spacer"></div>
+        ${can && esBalance(inv) > 0.01 ? `<button class="act primary" onclick="esPay('${inv.id}')">Record payment</button>` : ''}
+        ${can ? `<button class="act danger" onclick="esCancelInvoice('${inv.id}')">Cancel invoice</button>` : ''}
+        <button class="act" onclick="printReport()">Print</button>
+        <button class="act" id="pdfBtn" onclick="downloadEsInvoicePDF()">Download PDF</button>
+      </div>
+      <div class="report-scroll"><div class="sheet-wrap" id="sheetWrap"><div class="report-doc" id="certDocEl">${esInvoiceHTML(inv)}</div></div>
+        <div class="noprint" style="max-width:794px; margin:18px auto 0; background:#fff; border-radius:12px; padding:16px 20px;">
+          <div style="font-weight:600; margin-bottom:8px">Payments</div>
+          ${pays.length ? pays.map(p => `<div style="display:flex; gap:10px; align-items:center; padding:6px 0; border-top:1px solid #eee; font-size:13.5px"><div style="flex:1">${esc(fmtDate(p.date))} · ${esc(p.mode || '')}${p.ref ? ' · ' + esc(p.ref) : ''}${p.note ? ' · ' + esc(p.note) : ''}<div style="color:#888; font-size:12px">${esc(p.by || '')} ${p.at ? esc(new Date(p.at).toLocaleString('en-IN')) : ''}</div></div><b>${inr2(p.amount)}</b>${Number(p.amount) > 0 && !reversed.has(p.id) && can ? `<button class="mini-btn" onclick="esReverse('${p.id}')">Reverse</button>` : (reversed.has(p.id) ? '<span class="badge">Reversed</span>' : '')}</div>`).join('') : '<div style="color:#888; font-size:13.5px">No payments yet.</div>'}
+          <div style="font-size:12px; color:#888; margin-top:8px">Payments are never deleted. A wrong entry is reversed with a note, and both stay on record.</div>
+        </div></div>
+    </div>`;
+}
+function esPay(id){ const inv = state.esInvoices.find(x => x.id === id); if(!inv) return; openModal('esPayment', {invoiceId:id, amount: esBalance(inv), date: todayStr(), mode:'UPI'}, true); }
+function esReverse(pid){
+  const p = state.esPayments.find(x => x.id === pid); if(!p) return;
+  showConfirm({title:`Reverse the payment of ${inr0(p.amount)}?`, message:'This adds a reversal entry with today\'s date. The original payment stays on record.', confirmLabel:'Reverse',
+    onConfirm: async () => { try{ await upsert('esPayments', {id:'es-pay-' + cid(), invoiceId: p.invoiceId, amount: -Math.abs(Number(p.amount)), date: todayStr(), mode: p.mode, ref: p.ref, reverses: p.id, note: 'Reversal of payment dated ' + p.date, by: state.userEmail || '', at: new Date().toISOString()}); render(); }catch(e){ toast(writeError(e)); } }});
+}
+function esCancelInvoice(id){
+  const inv = state.esInvoices.find(x => x.id === id); if(!inv) return;
+  if(esPaid(inv) > 0.01){ toast('This invoice has payments. Reverse them first, then cancel.'); return; }
+  showConfirm({title:`Cancel invoice ${inv.no}?`, message:'It stays on record, marked cancelled, and its number is not reused.', confirmLabel:'Cancel invoice',
+    onConfirm: async () => { try{ await upsert('esInvoices', {...inv, status:'Cancelled', cancelledAt: new Date().toISOString(), cancelledBy: state.userEmail || ''}); render(); }catch(e){ toast(writeError(e)); } }});
+}
+async function downloadEsInvoicePDF(){
+  const inv = state.esInvoices.find(x => x.id === state.esInvView); if(!inv) return;
+  const btn = document.getElementById('pdfBtn'), label = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = 'Making PDF…'; }
+  let host = null;
+  try{
+    await ensurePdfLibs();
+    host = document.createElement('div');
+    host.style.cssText = 'position:absolute; left:-10000px; top:0; width:794px; min-height:1123px; box-sizing:border-box; padding:40px; background:#fff;';
+    host.innerHTML = esInvoiceHTML(inv); document.body.appendChild(host);
+    await new Promise(r => setTimeout(r, 120));
+    const canvas = await window.html2canvas(host, {scale: 3, backgroundColor: '#ffffff', useCORS: true, logging: false});
+    const pdf = new window.jspdf.jsPDF({unit: 'mm', format: 'a4', compress: true});
+    const pageW = 210, pageH = 297, imgH = canvas.height * pageW / canvas.width, img = canvas.toDataURL('image/png');
+    const pages = Math.max(1, Math.ceil(imgH / pageH - 0.001));
+    for(let i = 0; i < pages; i++){ if(i > 0) pdf.addPage(); pdf.addImage(img, 'PNG', 0, -i * pageH, pageW, imgH); }
+    await saveFile(`Invoice-${String(inv.no).replace(/[^A-Za-z0-9]+/g, '-')}.pdf`, pdf.output('blob'), 'application/pdf');
+  }catch(e){ toast('Could not make the PDF. Check your connection and try again.'); }
+  finally{ if(host) host.remove(); if(btn){ btn.disabled = false; btn.textContent = label; } }
+}
+
 function NAV(){
   if(state.role === 'meal') return [{label:'', items:[['catering','Meals sold','cal']]}];
   if(state.role === 'cafe') return [{label:'', items:[['cafe','Cafeteria stock','box']]}];
@@ -2452,7 +2709,7 @@ function NAV(){
     {label: client ? 'My Account' : 'Customers', items:[['clients', client ? 'Company Profile' : 'Clients','users'],['contracts','AMC Contracts','shield']]},
     {label:'Assets & Compliance', items:[['assets','Asset Register','box'],['certificates','FE Certificates','flame']]}
   ];
-  if(!client) g.push({label:'EcoSpace', items:[['ecohome','EcoSpace','building'],['ecomembers','Members','users'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal']]});
+  if(!client) g.push({label:'EcoSpace', items:[['ecohome','EcoSpace','building'],['ecomembers','Members','users'],['ecoinvoices','Invoices','file'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal']]});
   if(!client) g.push({label:'Catering & Cafe', items:[['catering','Catering','cal'],['cafe','Cafeteria Stock','box']]});
   if(!client) g.push({label:'Administration', items:[['access','Users & Access','key'],['settings','Data & Settings','db']]});
   return g;
@@ -2462,8 +2719,8 @@ function tabsFor(){ return navItems(); }
 function groupOf(id){ const g = NAV().find(x => x.items.some(i => i[0] === id)); return g ? g.label : ''; }
 const TITLES = {overview:'Dashboard', tickets:'Service Tickets', reports:'Service Reports', schedule:'PM Schedule',
   get clients(){ return state.role === 'client' ? 'Company Profile' : 'Clients'; }, contracts:'AMC Contracts', assets:'Asset Register',
-  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
-const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item', ecomembers:'New member', ecopasses:'New pass'};
+  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecoinvoices:'EcoSpace Invoices', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
+const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item', ecomembers:'New member', ecopasses:'New pass', ecoinvoices:'New invoice'};
 function tabCount(id){
   if(id === 'tickets'){ const n = scoped(state.tickets).filter(t => t.status !== 'Resolved').length; return n || ''; }
   if(id === 'cafe'){ const n = cafeLowItems().length; return n || ''; }
@@ -2522,10 +2779,11 @@ function handleAdd(){
   else if(state.tab === 'cafe') openModal('cafeItem', {active:'Yes'}, true);
   else if(state.tab === 'ecomembers') openModal('esMember', {type:'virtual', status:'Active'}, true);
   else if(state.tab === 'ecopasses') openModal('esPass', {date: todayStr(), seats:1}, true);
+  else if(state.tab === 'ecoinvoices') openModal('esInvoice', {date: todayStr()}, true);
 }
 // Live updates must never wipe a form someone is filling in
 function softRender(){
-  if(state.modal || state.dataOpen || state.reportView || state.certView || state.catInvoice) return;
+  if(state.modal || state.dataOpen || state.reportView || state.certView || state.catInvoice || state.esInvView) return;
   const a = document.activeElement;
   if(a && /INPUT|TEXTAREA|SELECT/.test(a.tagName) && a.closest && a.closest('#main') && a.id !== 'searchInput') return;
   render();
@@ -2566,6 +2824,7 @@ function pageSub(){
   if(t === 'catering') return `${catCfg().client} · unsold meals billed at ${inr0(catCfg().rate)} each`;
   if(t === 'ecohome') return 'Renewals, deposits and members at a glance';
   if(t === 'ecomembers') return `${state.esMembers.length} members and bookings`;
+  if(t === 'ecoinvoices') return `${state.esInvoices.length} invoices`;
   if(t === 'ecodeposits') return 'Deposits held and due for return';
   if(t === 'ecopasses') return `${state.esPasses.length} day passes`;
   if(t === 'cafe') return `${state.cafeItems.filter(i => i.active !== 'No').length} items · daily closing stock`;
@@ -2652,10 +2911,12 @@ function render(){
     ${state.reportView ? renderReportPreview() : ''}
     ${state.certView ? renderCertPreview() : ''}
     ${state.catInvoice ? renderCatInvoice() : ''}
+    ${state.esInvView ? renderEsInvoice() : ''}
   `;
   if(state.reportView){ fitSheet(); setTimeout(() => { if(state.reportView) fitSheet(); }, 250); }
   if(state.certView){ fitSheet(); setTimeout(() => { if(state.certView) fitSheet(); }, 250); }
   if(state.catInvoice){ fitSheet(); setTimeout(() => { if(state.catInvoice) fitSheet(); }, 250); }
+  if(state.esInvView){ fitSheet(); setTimeout(() => { if(state.esInvView) fitSheet(); }, 250); }
   runVisuals();
   if(state.modal){ const ci = document.querySelector('.modal form [name="client"]'); if(ci) onClientInput(ci); }
 }
@@ -2672,6 +2933,7 @@ function renderTab(){
     case 'certificates': return renderCertificates();
     case 'ecohome': return state.role === 'staff' ? renderEcoHome() : '';
     case 'ecomembers': return state.role === 'staff' ? renderEcoMembers() : '';
+    case 'ecoinvoices': return state.role === 'staff' ? renderEcoInvoices() : '';
     case 'ecodeposits': return state.role === 'staff' ? renderEcoDeposits() : '';
     case 'ecopasses': return state.role === 'staff' ? renderEcoPasses() : '';
     case 'catering': return state.role === 'staff' ? renderCatering() : (state.role === 'meal' || state.role === 'both') ? renderMealEntry() : '';
@@ -2761,6 +3023,7 @@ function listHTML(){
   const t = state.tab;
   if(t === 'ecomembers') return esMembersHTML();
   if(t === 'ecopasses') return esPassesHTML();
+  if(t === 'ecoinvoices') return esInvoicesHTML();
   if(t === 'contracts'){
     let list = scoped(state.contracts).slice().sort((a,b) => new Date(a.endDate) - new Date(b.endDate));
     if(state.filter !== 'all') list = list.filter(c => CONTRACT_STATUS(c).status === state.filter);
@@ -3368,6 +3631,34 @@ function renderModal(){
       </div>
       <div class="field"><label>Condition</label>${seg('status', ASSET_STATUS, data.status || 'Working')}</div>
       <div class="field"><label>Notes${OPT}</label><textarea name="notes">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'esInvoice'){
+    title = 'New invoice';
+    fields = `
+      <div class="row2">
+        <div class="field"><label>Billed to${REQ}</label><input name="party" list="esPartyList" value="${esc(data.party)}"><datalist id="esPartyList">${state.esMembers.map(m => `<option value="${esc(esName(m))}">`).join('')}</datalist></div>
+        <div class="field"><label>Client GSTIN</label><input name="gstin" value="${esc(data.gstin)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Invoice date</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Due date (blank = 7 days)</label><input type="date" name="dueDate" value="${esc(data.dueDate)}"></div>
+      </div>
+      ${[1,2,3].map(n => `<div class="row2" style="grid-template-columns:2fr 70px 1fr"><div class="field"><label>Line ${n}${n === 1 ? REQ : OPT}</label><input name="l${n}d" value="${esc(data['l' + n + 'd'])}" placeholder="Description"></div><div class="field"><label>Qty</label><input name="l${n}q" type="number" min="0" step="0.01" value="${esc(data['l' + n + 'q'] || (n === 1 ? 1 : ''))}"></div><div class="field"><label>Rate (₹)</label><input name="l${n}r" type="number" min="0" step="0.01" value="${esc(data['l' + n + 'r'])}"></div></div>`).join('')}
+      <div class="field"><label>Note on invoice${OPT}</label><input name="note" value="${esc(data.note)}"></div>
+      <div class="s">GST of ${ES_GST}% is added automatically.</div>`;
+  } else if(type === 'esPayment'){
+    const inv = state.esInvoices.find(x => x.id === data.invoiceId);
+    title = 'Record payment';
+    sub = inv ? `${inv.no} · ${inv.party} · balance ${inr2(esBalance(inv))}` : '';
+    fields = `
+      <div class="row2">
+        <div class="field"><label>Amount received (₹)${REQ}</label><input name="amount" type="number" min="0" step="0.01" value="${esc(data.amount)}"></div>
+        <div class="field"><label>Date</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Mode</label><select name="mode">${['UPI','Cash','Bank transfer','Cheque','Card'].map(v => `<option ${data.mode === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Reference / cheque no.</label><input name="ref" value="${esc(data.ref)}"></div>
+      </div>
+      <div class="field"><label>Note${OPT}</label><input name="note" value="${esc(data.note)}"></div>`;
   } else if(type === 'esMember'){
     title = isNew ? 'New EcoSpace member' : esName(data);
     sub = isNew ? '' : (ES_TYPES[data.type] || '');
@@ -3385,6 +3676,7 @@ function renderModal(){
         <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(data.phone)}"></div>
         <div class="field"><label>Email</label><input name="email" type="email" value="${esc(data.email)}"></div>
       </div>
+      <div class="field"><label>GSTIN (for invoices)</label><input name="gstin" value="${esc(data.gstin)}"></div>
       <div class="row2">
         <div class="field"><label>Plan price per month or plan (₹, before GST)</label><input name="rent" type="number" min="0" step="0.01" value="${esc(data.rent)}"></div>
         <div class="field"><label>Seats</label><input name="seats" type="number" min="0" value="${esc(data.seats)}"></div>
@@ -3416,7 +3708,7 @@ function renderModal(){
       ${!isNew && data.dateNote ? `<div class="s" style="margin-bottom:10px">${esc(data.dateNote)}</div>` : ''}
       ${!isNew && data.renewalNote ? `<div class="s" style="margin-bottom:10px">Earlier follow-up notes: ${esc(data.renewalNote)}</div>` : ''}
       ${!isNew && data.depositNote ? `<div class="s" style="margin-bottom:10px">Deposit sheet notes: ${esc(data.depositNote)}</div>` : ''}
-      ${!isNew && !state.readOnly ? `<div style="margin-bottom:8px"><button type="button" class="btn btn-tonal sm" onclick="esRenew('${data.id}')">Renew this plan</button></div>` : ''}`;
+      ${!isNew && !state.readOnly ? `<div style="margin-bottom:8px"><button type="button" class="btn btn-tonal sm" onclick="esRenew('${data.id}')">Renew this plan</button> <button type="button" class="btn btn-tonal sm" onclick="esInvoiceFromMember('${data.id}')">Create invoice</button></div>` : ''}`;
   } else if(type === 'esPass'){
     title = isNew ? 'New day pass' : 'Day pass';
     fields = `
@@ -3589,7 +3881,7 @@ function undoable(kind, rec, label){
     catch(e){ toast(writeError(e)); }
   });
 }
-const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item', esMember:'Member', esPass:'Day pass'};
+const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item', esMember:'Member', esPass:'Day pass', esInvoice:'Invoice', esPayment:'Payment'};
 function deleteCurrent(){
   const {type, data} = state.modal;
   const label = KIND_LABEL[type] || 'Record', kind = KIND_OF[type];
