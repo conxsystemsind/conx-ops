@@ -904,6 +904,7 @@ async function submitModal(e){
   const {type, isNew} = state.modal;
   if(type === 'contract'){ obj.systemTypes = fd.getAll('systemTypes'); obj.systemType = obj.systemTypes.join(', '); }
   if(type === 'certForm'){ obj.rows = gatherCylinders(form); }
+  if(type === 'cafeItem') Object.assign(obj, {...state.modal.data, ...obj});
 
   const reqs = REQUIRED_FIELDS[type] || [];
   const missing = reqs.filter(([key]) => !(obj[key] || '').trim()).map(([,label]) => label);
@@ -2235,19 +2236,22 @@ function renderCafe(){
     `<span id="cf-fl-${r.id}">${cafeFlagHTML(r)}</span>`
   ]}));
   const items = state.cafeItems.slice().sort((a,b) => String(a.name).localeCompare(String(b.name)));
-  const icols = [{h:'Item'},{h:'Cost',cls:'num'},{h:'Selling price',cls:'num'},{h:'Minimum stock',cls:'num'},{h:'Starting stock',cls:'num'},{h:'Active'}];
-  const irows = items.map(i => ({click: ro ? '' : `openModal('cafeItem', ${escAttr(i)}, false)`, cells: [esc(i.name), inr0(i.cost), inr0(i.price), esc(i.minStock || 0), esc(i.openingStock || 0), i.active === 'No' ? 'No' : 'Yes']}));
+  const canItems = !state.readOnly;
+  const icols = [{h:'Item'}, ...(site ? [] : [{h:'Cost',cls:'num'}]),{h:'Selling price',cls:'num'},{h:'Minimum stock',cls:'num'},{h:'Starting stock',cls:'num'},{h:'Active'}];
+  const irows = items.map(i => ({click: canItems ? `openModal('cafeItem', ${escAttr(i)}, false)` : '', cells: [esc(i.name), ...(site ? [] : [inr0(i.cost)]), inr0(i.price), esc(i.minStock || 0), esc(i.openingStock || 0), i.active === 'No' ? 'No' : 'Yes']}));
   return `
     <div class="monthnav">
       <button class="btn btn-ghost sm" onclick="cafeMove(-1)">&#8592;</button>
       <input type="date" class="cin wide" style="width:170px; text-align:center" max="${todayStr()}" value="${d}" onchange="state.cafeDate=this.value||todayStr(); render();">
       <button class="btn btn-ghost sm" onclick="cafeMove(1)">&#8594;</button>
       <button class="btn btn-ghost sm" onclick="state.cafeDate=todayStr(); render();">Today</button>
+      <div class="grow"></div>
+      ${canItems ? `<button class="btn btn-primary sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}Add new item</button>` : ''}
     </div>
     <div id="cafeKpi">${cafeKpiHTML(d)}</div>
     ${dtable(cols, trs, emptyBox('box', 'No items yet', isSite() ? 'Items have not been set up yet. Ask Conx Systems to add them.' : 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
     <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Sold = opening + bought today − closing. Opening is yesterday's closing.</div>
-    ${site ? '' : `<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${ro ? '' : `<button class="btn btn-tonal sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}New item</button>`}</div>
+    ${`<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${canItems ? `<button class="btn btn-primary sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}Add new item</button>` : ''}</div>
     ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`}`;
 }
 function cafeMove(n){ state.cafeDate = shiftDate(state.cafeDate || todayStr(), n); render(); }
@@ -3192,7 +3196,7 @@ function renderModal(){
     fields = `
       <div class="field"><label>Item name${REQ}</label><input name="name" value="${esc(data.name)}" placeholder="e.g. Maggi"></div>
       <div class="row2">
-        <div class="field"><label>Cost price (₹)</label><input name="cost" type="number" min="0" step="0.01" value="${esc(data.cost)}"></div>
+        ${isSite() ? '' : `<div class="field"><label>Cost price (₹)</label><input name="cost" type="number" min="0" step="0.01" value="${esc(data.cost)}"></div>`}
         <div class="field"><label>Selling price (₹)</label><input name="price" type="number" min="0" step="0.01" value="${esc(data.price)}"></div>
       </div>
       <div class="row2">
