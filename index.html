@@ -104,6 +104,24 @@
     .mlogo, .monly{display:none !important;}
   }
   @media (max-width:899px){ .donly{display:none !important;} }
+  .dtabs{display:flex; gap:6px; margin:0 0 16px; overflow-x:auto; scrollbar-width:none;}
+  .dtabs::-webkit-scrollbar{display:none;}
+  .dtab{flex:1; min-width:140px; text-align:left; background:var(--card,#fff); border:1px solid var(--line,#e4e6ee); border-radius:14px; padding:12px 16px; font-weight:600; font-size:14.5px; cursor:pointer; display:flex; align-items:center; gap:10px;}
+  .dtab .tc{margin-left:auto; font-size:12px; font-weight:700; padding:2px 8px; border-radius:999px; background:#fde8e8; color:#b00020;}
+  .dtab.active{background:var(--brand); border-color:var(--brand); color:#fff;}
+  .dtab.active .tc{background:rgba(255,255,255,.25); color:#fff;}
+  .proc{display:flex; align-items:stretch; gap:0; margin-bottom:18px;}
+  .proc .st{flex:1; min-width:0; background:var(--card,#fff); border:1px solid var(--line,#e4e6ee); border-radius:12px; padding:12px 12px 10px; text-align:left; cursor:pointer; position:relative;}
+  .proc .st + .st{margin-left:18px;}
+  .proc .st + .st::before{content:'›'; position:absolute; left:-15px; top:50%; transform:translateY(-50%); color:#9aa0b0; font-size:20px;}
+  .proc .st .pn{font-size:11px; color:#8A8F9C; font-weight:700; letter-spacing:.4px; text-transform:uppercase;}
+  .proc .st .pt{font-weight:600; font-size:14px; margin:2px 0;}
+  .proc .st .pv{font-size:22px; font-weight:700; line-height:1.15;}
+  .proc .st .ps{font-size:12px; color:#6b7080; margin-top:2px;}
+  .proc .st.warn{border-color:#f0c36d; background:#fffaf0;}
+  .proc .st.crit{border-color:#e9a0a0; background:#fff5f5;}
+  .proc-h{font-weight:600; font-size:15px; margin:4px 0 10px;}
+  .proc-h span{font-weight:400; color:#6b7080; font-size:12.5px; margin-left:8px;}
 
   main{flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain;
     padding:8px max(16px, env(safe-area-inset-right,0px)) calc(110px + env(safe-area-inset-bottom,0px)) max(16px, env(safe-area-inset-left,0px));}
@@ -2297,19 +2315,38 @@ function cafeLowItems(){
   const recs = state.cafeStock.filter(r => r.date).sort((a,b) => a.date < b.date ? -1 : 1), last = recs[recs.length - 1];
   return last ? cafeRowsFor(last.date).filter(r => r.closing !== null && r.closing <= r.min) : [];
 }
+function cafeIsLow(r){ return r.closing !== null && r.closing <= r.min; }
+function cafeSuggest(r){ return r.min > 0 ? Math.max(1, r.min * 2 - r.closing) : null; }
+function cafeOrderText(d){
+  const low = cafeRowsFor(d).filter(cafeIsLow);
+  return `Cafeteria order list, ${fmtDate(d)}\n` + (low.length ? low.map(r => `- ${r.name}: have ${r.closing}${r.min ? ' (minimum ' + r.min + ')' : ''}${cafeSuggest(r) ? ', order about ' + cafeSuggest(r) : ''}`).join('\n') : 'Nothing is low.');
+}
+function cafeOrderHTML(d){
+  if(!state.cafeLow) return '';
+  const low = cafeRowsFor(d).filter(cafeIsLow).sort((a, b) => (a.closing - a.min) - (b.closing - b.min) || String(a.name).localeCompare(String(b.name)));
+  const txt = cafeOrderText(d);
+  return `<div class="tcard" style="padding:16px 18px; margin:0 0 16px; border-color:#e9a0a0">
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Order list · ${low.length} item${low.length === 1 ? '' : 's'}</div><div class="grow"></div>
+      <button class="btn btn-ghost sm" onclick="copyText(${escAttr(txt)}, 'Order list copied')">${ic('copy')}Copy</button>
+      <a class="btn btn-ghost sm" style="text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(txt)}">Send on WhatsApp</a>
+      <button class="btn btn-ghost sm" onclick="state.cafeLow=false; render();">Close</button></div>
+    ${low.length ? `<table class="dtable"><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Minimum</th><th class="num">Order about</th></tr></thead><tbody>${low.map(r => `<tr><td>${esc(r.name)}</td><td class="num"><b ${r.closing === 0 ? 'style="color:#b00020"' : ''}>${r.closing}</b></td><td class="num">${r.min || '–'}</td><td class="num">${cafeSuggest(r) || '–'}</td></tr>`).join('')}</tbody></table>
+    <div style="font-size:12px; color:var(--dim); margin-top:8px">"Order about" brings the item up to twice its minimum. Items with no minimum set show a dash. Set minimums under Items &amp; prices.</div>` : '<div class="s">Nothing is low.</div>'}
+  </div>`;
+}
 function cafeKpiHTML(d){
   const rows = cafeRowsFor(d), mo = cafeMonthSales(d.slice(0,7));
   const day = rows.reduce((a,r) => a + r.value, 0), bad = rows.filter(r => r.flags.some(f => f[1].startsWith('Check') || f[1].startsWith('Unusually'))).length, low = rows.filter(r => r.flags.some(f => f[1] === 'Low stock')).length;
   return `<div class="kpis">
     ${kpiBox('rupee', 'Sales this day', inr0(day), 'at selling price')}
     ${kpiBox('chart', 'Sales this month', inr0(mo.sales), isSite() ? '' : `margin ${inr0(mo.margin)}`)}
-    ${kpiBox('alert', 'Low stock', low, 'items at or below minimum')}
+    <button class="kpi ${low ? 'crit' : 'ok'}" onclick="state.cafeLow=!state.cafeLow; render();" style="text-align:left"><div class="top"><div class="l">Low stock</div><div class="ico">${ic('alert')}</div></div><div class="n">${low}</div><div class="x">${state.cafeLow ? 'tap to show all items' : low ? 'tap to see and order' : 'items at or below minimum'}</div></button>
     ${kpiBox('eye', 'Numbers to check', bad, 'look off')}
   </div>`;
 }
 function renderCafe(){
   const d = state.cafeDate || todayStr(), site = isSite(), ro = state.readOnly || !canEditDate(d), dis = ro ? 'disabled' : '';
-  const rows = cafeRowsFor(d);
+  const rows = cafeRowsFor(d).filter(r => !state.cafeLow || cafeIsLow(r));
   const cols = [{h:'Item'},{h:'Opening',cls:'num'},{h:'Balance',cls:'num'},{h:'Sold',cls:'num'},{h:'Sales',cls:'num'},{h:'Status'}];
   const trs = rows.map(r => ({cells: [
     esc(r.name),
@@ -2333,6 +2370,7 @@ function renderCafe(){
       ${canItems ? `<button class="btn btn-primary sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}Add new item</button>` : ''}
     </div>
     <div id="cafeKpi">${cafeKpiHTML(d)}</div>
+    <div id="cafeOrder">${cafeOrderHTML(d)}</div>
     ${dtable(cols, trs, emptyBox('box', 'No items yet', isSite() ? 'Items have not been set up yet. Ask Conx Systems to add them.' : 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
     <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Opening is yesterday's balance. Sold = opening − balance. If you add new stock, change the Opening number first.</div>
     ${`<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${canItems ? `<button class="btn btn-primary sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}Add new item</button>` : ''}</div>
@@ -2357,6 +2395,7 @@ function cafeRefresh(){
     const f = document.getElementById('cf-fl-' + r.id); if(f) f.innerHTML = cafeFlagHTML(r);
   });
   const k = document.getElementById('cafeKpi'); if(k) k.innerHTML = cafeKpiHTML(d);
+  const o = document.getElementById('cafeOrder'); if(o) o.innerHTML = cafeOrderHTML(d);
 }
 
 function isSite(){ return state.role === 'meal' || state.role === 'cafe' || state.role === 'both'; }
@@ -3774,7 +3813,100 @@ function listHTML(){
 }
 
 // ---------- Dashboard ----------
+
+// ---------- Dashboard with a tab for each company ----------
+function procStrip(title, sub, steps){
+  return `<div class="donly"><div class="proc-h">${esc(title)}<span>${esc(sub)}</span></div><div class="proc">${steps.map((x, i) => `<button class="st ${x.cls || ''}" onclick="${x.click}"><div class="pn">Step ${i + 1}</div><div class="pt">${esc(x.t)}</div><div class="pv">${x.v}</div><div class="ps">${x.s || ''}</div></button>`).join('')}</div></div>`;
+}
+function dashCounts(){
+  const t = todayStr(), mon = t.slice(0, 7);
+  const tickets = state.tickets.filter(x => x.status !== 'Resolved'), hi = tickets.filter(x => x.priority === 'High').length;
+  const visits = visitsToDo(), od = visits.filter(x => x.v.status === 'overdue').length;
+  const exp = state.contracts.filter(c => CONTRACT_STATUS(c).status === 'expired').length;
+  const ecoRen = state.esMembers.filter(m => { const k = esState(m).k; return k === 'expired' || k === 'due7'; }).length;
+  const ecoOver = state.esInvoices.filter(esOverdue).length;
+  const low = cafeLowItems().length, miss = catTotals(mon).missing;
+  return {conx: hi + od + exp, eco: ecoRen + ecoOver, cafe: low + miss};
+}
 function renderOverview(){
+  if(state.role !== 'staff') return renderConxDash();
+  const tab = state.dashTab || 'conx', n = dashCounts();
+  const tabs = [['conx', 'Conx Systems', 'tool'], ['eco', 'EcoSpace', 'building'], ['cafe', 'Cafeteria & Catering', 'box']];
+  const bar = `<div class="dtabs">${tabs.map(([k, l, i]) => `<button class="dtab ${tab === k ? 'active' : ''}" onclick="state.dashTab='${k}'; state._count=true; render();">${ic(i)}${l}${n[k] ? `<span class="tc">${n[k]}</span>` : ''}</button>`).join('')}</div>`;
+  return bar + (tab === 'eco' ? renderDashEco() : tab === 'cafe' ? renderDashCafe() : renderDashConx());
+}
+function renderDashConx(){
+  const open = state.tickets.filter(x => x.status !== 'Resolved'), hi = open.filter(x => x.priority === 'High').length;
+  const visits = visitsToDo(), od = visits.filter(x => x.v.status === 'overdue').length, due = visits.filter(x => x.v.status === 'due').length, soon = visits.filter(x => x.v.status === 'soon').length;
+  const act = state.contracts.filter(c => CONTRACT_STATUS(c).status !== 'expired').length, ren = state.contracts.filter(c => ['due', 'expired'].includes(CONTRACT_STATUS(c).status)).length;
+  const units = state.assets.filter(a => a.status !== 'Removed').reduce((a, x) => a + assetQty(x), 0), mon = new Date();
+  const rep = state.reports.filter(r => { const d = new Date(r.serviceDate || r.createdAt); return d.getMonth() === mon.getMonth() && d.getFullYear() === mon.getFullYear(); }).length;
+  const steps = [
+    {t:'Clients', v:state.clients.length, s:'on record', click:"setTab('clients')"},
+    {t:'Sites and assets', v:units, s:'units installed', click:"setTab('assets')"},
+    {t:'AMC contracts', v:act, s: ren ? ren + ' to renew' : 'all current', cls: ren ? 'warn' : '', click:"setTab('contracts')"},
+    {t:'PM visits', v:od + due, s: od ? od + ' overdue' : soon ? soon + ' coming up' : 'on schedule', cls: od ? 'crit' : due ? 'warn' : '', click:"setTab('schedule')"},
+    {t:'Service tickets', v:open.length, s: hi ? hi + ' high priority' : 'open now', cls: hi ? 'crit' : '', click:"goFilter('tickets','Open')"},
+    {t:'Service reports', v:rep, s:'this month', click:"setTab('reports')"},
+    {t:'FE certificates', v:(state.certificates || []).length, s:'issued', click:"setTab('certificates')"}
+  ];
+  return procStrip('How Conx Systems runs', 'client and site, then AMC, scheduled visits, tickets, reports', steps) + renderConxDash();
+}
+function renderDashEco(){
+  const cfg = esCfg(), t = todayStr();
+  const live = state.esMembers.filter(m => { const k = esState(m).k; return k !== 'closed' && k !== 'expired'; });
+  const cabins = live.filter(m => m.type === 'cabin').length, desks = live.filter(m => m.type === 'desk').reduce((a, m) => a + (Number(m.seats) || 1), 0), virt = live.filter(m => m.type === 'virtual').length;
+  const ren = state.esMembers.filter(m => ['due7', 'due30', 'expired'].includes(esState(m).k)), ren7 = state.esMembers.filter(m => ['due7', 'expired'].includes(esState(m).k)).length;
+  const openInv = state.esInvoices.filter(i => i.status !== 'Cancelled' && esBalance(i) > 0.01), overdue = openInv.filter(esOverdue), due = openInv.reduce((a, i) => a + esBalance(i), 0);
+  const held = state.esMembers.filter(m => m.depositStatus === 'held'), heldAmt = held.reduce((a, m) => a + (Number(m.deposit) || 0), 0);
+  const enq = state.esEnquiries.filter(esEnqOpen), fu = enq.filter(e => e.followUp && e.followUp <= t).length;
+  const vis = state.esVisitors.filter(v => v.date === t), room = state.esBookings.filter(b => b.date === t && b.status !== 'Cancelled'), iss = state.esIssues.filter(i => i.status !== 'Resolved');
+  const steps = [
+    {t:'Enquiries', v:enq.length, s: fu ? fu + ' follow-ups due' : 'open', cls: fu ? 'warn' : '', click:"setTab('ecoenq')"},
+    {t:'Members', v:live.length, s:`${cabins} cabins, ${desks} desks, ${virt} virtual`, click:"setTab('ecomembers')"},
+    {t:'Invoices', v:inr0(due), s: overdue.length ? overdue.length + ' overdue' : openInv.length + ' unpaid', cls: overdue.length ? 'crit' : '', click:"setTab('ecoinvoices')"},
+    {t:'Renewals', v:ren.length, s: ren7 ? ren7 + ' within 7 days or past' : 'within 30 days', cls: ren7 ? 'crit' : ren.length ? 'warn' : '', click:"setTab('ecomembers')"},
+    {t:'Deposits held', v:inr0(heldAmt), s: held.length + ' members', click:"setTab('ecodeposits')"},
+    {t:'Today', v:vis.length, s: `visitors, ${room.length} room booking${room.length === 1 ? '' : 's'}`, click:"setTab('ecovisitors')"},
+    {t:'Issues', v:iss.length, s: iss.filter(i => i.priority === 'Urgent').length + ' urgent', cls: iss.some(i => i.priority === 'Urgent') ? 'crit' : '', click:"setTab('ecoissues')"}
+  ];
+  const kp = `<div class="kpis">
+    ${kpiBox('building', 'Cabins occupied', `${cabins} / ${cfg.cabins}`, cfg.cabins ? Math.round(cabins * 100 / cfg.cabins) + '% full' : '')}
+    ${kpiBox('users', 'Desks occupied', `${desks} / ${cfg.desks}`, cfg.desks ? Math.round(desks * 100 / cfg.desks) + '% full' : '')}
+    ${kpiBox('rupee', 'To receive', inr0(due), overdue.length + ' overdue')}
+    ${kpiBox('cal', 'Renewals', ren.length, 'ending within 30 days or past')}
+  </div>`;
+  const rows = [];
+  ren.sort(esMemberSort).slice(0, 6).forEach(m => rows.push(`<tr class="click" onclick="setTab('ecomembers')"><td><span class="badge warn">Renewal</span></td><td>${esc(esName(m))}</td><td>${esc(m.end ? fmtDate(m.end) : '')}</td><td>${esStateBadge(m)}</td></tr>`));
+  overdue.slice(0, 6).forEach(i => rows.push(`<tr class="click" onclick="state.esInvView='${i.id}'; setTab('ecoinvoices'); render();"><td><span class="badge crit">Overdue</span></td><td>${esc(i.party)}</td><td>${esc(i.no)}</td><td>${inr0(esBalance(i))}</td></tr>`));
+  const att = `<div class="sec"><h2>${ic('alert')}Needs attention</h2><button class="linkbtn" onclick="setTab('ecodash')">Full EcoSpace dashboard</button></div>` + (rows.length ? `<div class="tcard"><table class="dtable"><tbody>${rows.join('')}</tbody></table></div>` : emptyBox('shield', 'All clear', 'No renewals or overdue invoices.'));
+  return procStrip('How EcoSpace runs', 'enquiry, member, monthly invoice, payment, renewal, deposit return', steps) + kp + att;
+}
+function renderDashCafe(){
+  const t = todayStr(), mon = t.slice(0, 7), ct = catTotals(mon), cm = cafeMonthSales(mon), low = cafeLowItems();
+  const rows = cafeRowsFor(t), entered = rows.filter(r => r.closing !== null).length, chk = rows.filter(r => r.flags.some(f => f[1].startsWith('Check') || f[1].startsWith('Unusually'))).length;
+  const steps = [
+    {t:'Qualitest: plan', v:ct.planned, s:'meals planned this month', click:"setTab('catering')"},
+    {t:'Qualitest: sold count', v:ct.logged + ' days', s: ct.missing ? ct.missing + ' days missing' : 'all entered', cls: ct.missing ? 'warn' : '', click:"setTab('catering')"},
+    {t:'Qualitest: invoice', v:inr0(ct.total), s: ct.unsold + ' unsold meals billed', click:"setTab('catering')"},
+    {t:'Cafe: stock count', v:`${entered} / ${rows.length}`, s:'items counted today', cls: rows.length && !entered ? 'warn' : '', click:"setTab('cafe')"},
+    {t:'Cafe: sales', v:inr0(cm.sales), s:'this month', click:"setTab('cafe')"},
+    {t:'Cafe: low stock', v:low.length, s: low.length ? 'tap to order' : 'nothing low', cls: low.length ? 'crit' : '', click:"state.cafeLow=true; setTab('cafe');"},
+    {t:'Numbers to check', v:chk, s:'look off today', cls: chk ? 'warn' : '', click:"setTab('cafe')"}
+  ];
+  const kp = `<div class="kpis">
+    ${kpiBox('rupee', 'Cafe sales, this month', inr0(cm.sales), `margin ${inr0(cm.margin)}`)}
+    ${kpiBox('box', 'Qualitest invoice so far', inr0(ct.total), ct.unsold + ' unsold meals')}
+    ${kpiBox('users', 'Meals sold, this month', ct.sold, ct.planned + ' planned')}
+    ${kpiBox('alert', 'Items low', low.length, 'at or below minimum')}
+  </div>`;
+  const lowTbl = low.length ? `<div class="tcard"><table class="dtable"><thead><tr><th>Item</th><th class="num">In stock</th><th class="num">Minimum</th></tr></thead><tbody>${low.slice(0, 12).map(r => `<tr class="click" onclick="state.cafeLow=true; setTab('cafe');"><td>${esc(r.name)}</td><td class="num"><b ${r.closing === 0 ? 'style="color:#b00020"' : ''}>${r.closing}</b></td><td class="num">${r.min || '–'}</td></tr>`).join('')}</tbody></table></div>${low.length > 12 ? `<div class="s" style="margin-top:6px">Showing 12 of ${low.length}.</div>` : ''}` : emptyBox('shield', 'Stock is fine', 'No items at or below their minimum.');
+  const tr = state.role === 'staff' ? '' : '';
+  return procStrip('How the cafeteria and catering run', 'Qualitest meals each day, invoice at month end; cafe stock counted daily, order when low', steps) + kp +
+    `<div class="sec"><h2>${ic('alert')}Low stock, to order</h2><button class="linkbtn" onclick="state.cafeLow=true; setTab('cafe');">Open order list</button></div>` + lowTbl;
+}
+
+function renderConxDash(){
   const ro = state.readOnly;
   const contracts = scoped(state.contracts), tickets = scoped(state.tickets), reports = scoped(state.reports);
   const open = tickets.filter(t => t.status !== 'Resolved');
