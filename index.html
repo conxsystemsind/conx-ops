@@ -600,12 +600,12 @@ let state = {
   access: {loaded:false, list:[], email:'', company:'', sites:[], busy:false, msg:null},
   filter: 'all'
 };
-KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 
 // ---- Data layer: Supabase (Postgres + Realtime + Auth) ----
 const CORE_KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
 const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock'];
 const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems'};
+KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 let SB = null, SAMPLE = null, DOWNLOADS = null;
 const firstSeen = new Set();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
