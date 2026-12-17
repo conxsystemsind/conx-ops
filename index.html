@@ -1421,7 +1421,7 @@ function escAttr(obj){
 
 
 function reportSignRow(label, clientVal, engVal, checkedVal){
-  const c = 'border:1px solid #000; padding:5px 8px; font-size:11px; overflow-wrap:anywhere;';
+  const c = 'border:1.5px solid #000; padding:7px 9px; font-size:11.5px; overflow-wrap:anywhere;' + (label === 'SIGN AND SEAL' ? ' height:58px; vertical-align:bottom;' : '');
   return `<tr>
     <td style="${c} font-weight:600;">${label}</td>
     <td style="${c}">${clientVal||''}</td>
@@ -1444,7 +1444,7 @@ function reportTableHTML(r){
   <table style="width:100%; table-layout:fixed; border-collapse:collapse; ${B} font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">
     <colgroup><col style="width:20%"><col style="width:30%"><col style="width:25%"><col style="width:25%"></colgroup>
     <tr>
-      <td style="${B} text-align:center; vertical-align:middle; font-weight:700; font-size:13px; padding:10px 4px;">SERVICE<br>REPORT</td>
+      <td style="${B} text-align:center; vertical-align:middle; font-weight:800; font-size:15px; letter-spacing:1px; padding:10px 4px; background:#EEF0FA; color:#2E3A8C;">SERVICE<br>REPORT</td>
       <td colspan="3" style="${B} padding:8px 12px;">
         <div style="display:flex; align-items:center; gap:10px; margin-bottom:5px;">
           <img src="${CX_ICON_URI}" style="height:34px; width:auto; display:block;" alt="Cx">
@@ -1458,7 +1458,7 @@ function reportTableHTML(r){
       <td colspan="2" style="${B} ${P}"><b>DATE:</b> ${fmtDate(r.serviceDate)}</td>
     </tr>
     <tr>
-      <td colspan="4" style="${B} ${P}"><b>NATURE OF CALL:</b>&nbsp;&nbsp; PMS&nbsp;[${r.natureOfCall==='PMS'?'YES':'&mdash;'}]&nbsp;&nbsp;&nbsp;&nbsp; COMPLAINT&nbsp;[${r.natureOfCall==='Complaint'?'YES':'&mdash;'}]</td>
+      <td colspan="4" style="${B} ${P}"><b>NATURE OF CALL:</b>&nbsp;&nbsp;&nbsp;${r.natureOfCall==='PMS'?'&#9745;':'&#9744;'}&nbsp;PMS&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${r.natureOfCall==='Complaint'?'&#9745;':'&#9744;'}&nbsp;COMPLAINT</td>
     </tr>
     <tr>
       <td colspan="2" style="${B} ${P} text-align:center; font-weight:700;">CLIENT NAME AND ADDRESS</td>
@@ -1497,7 +1497,8 @@ function reportTableHTML(r){
     ${reportSignRow('DEPARTMENT', esc(r.contactDepartment), 'Vendor', '')}
     ${reportSignRow('CONTACT NO', esc(r.contactNumber), esc(r.engineerContact), '')}
     ${reportSignRow('SIGN AND SEAL', '', '', '')}
-  </table>`;
+  </table>
+  <div style="margin-top:8px; display:flex; justify-content:space-between; font-family:Calibri,Arial,sans-serif; font-size:9.5px; color:#777"><span>This is a computer generated service report.</span><span>Conx Systems · SR #${esc(r.serialNo)}</span></div>`;
 }
 
 
@@ -1559,12 +1560,7 @@ function certTableHTML(c){
   const rows = (c.rows||[]);
   const body = rows.map((r,i) => `<tr>
     <td style="${B}${P} text-align:center">${i+1}</td>
-    <td style="${B}${P}">${esc(r.gas)}</td><td style="${B}${P}">${esc(r.weight)}</td>
-    <td style="${B}${P} text-align:right">${esc(r.tareWt)}</td><td style="${B}${P} text-align:right">${esc(r.currentWt)}</td>
-    <td style="${B}${P} text-align:right">${esc(r.lossWt)}</td><td style="${B}${P} text-align:right">${esc(r.waterCap)}</td>
-    <td style="${B}${P} text-align:right">${esc(r.actualWaterCap)}</td><td style="${B}${P} text-align:center">${esc(r.testPressure)}</td>
-    <td style="${B}${P} text-align:right">${esc(r.testExpansion)}</td><td style="${B}${P} text-align:center">${esc(r.exam||'OK')}</td>
-    <td style="${B}${P} text-align:right">${esc(r.permExpansion)}</td><td style="${B}${P} text-align:center">${esc(r.remarks||'Passed')}</td></tr>`).join('')
+    ${[r.gas, r.weight, r.tareWt, r.currentWt, r.lossWt, r.waterCap, r.actualWaterCap, r.testPressure, r.testExpansion, r.exam||'OK', r.permExpansion, r.remarks||'Passed'].map(v => `<td style="${B}${P} text-align:center">${esc(v)}</td>`).join('')}</tr>`).join('')
     || `<tr><td colspan="13" style="${B}${P} color:#888; text-align:center">No cylinders added</td></tr>`;
   return `
   <div style="font-family:Calibri,Arial,sans-serif; color:#111;">
@@ -1580,14 +1576,14 @@ function certTableHTML(c){
       <tr><td style="${B}${P}" colspan="2"><b>PARTY NAME:</b> ${esc(c.party || c.client)}</td><td style="${B}${P}"><b>SITE:</b> ${esc(c.site)}</td></tr>
     </table>
     <table style="width:100%; border-collapse:collapse; ${B} table-layout:fixed">
-      <tr style="background:#eee">
+      <tr style="background:#EEF0FA">
         ${['Sr','Gas','Wt','Tare WT','Current WT','Loss WT','Water Cap','Act. Water','Test Press','Test Exp','Exam','% Perm Exp','Remarks'].map(h=>`<td style="${B}${P} font-weight:700; text-align:center; font-size:9.5px">${h}</td>`).join('')}
       </tr>
       ${body}
     </table>
     <table style="width:100%; border-collapse:collapse; ${B} margin-top:14px">
-      <tr><td style="${B}${P} height:48px; vertical-align:bottom"><b>Tested by:</b> ${esc(c.testedBy||'Conx Systems')}</td>
-      <td style="${B}${P} vertical-align:bottom; text-align:right"><b>Signature &amp; Seal</b></td></tr>
+      <tr><td style="${B}${P} width:50%; vertical-align:top"><b>Tested by:</b> ${esc(c.testedBy||'Conx Systems')}<br><b>Test date:</b> ${fmtDate(c.testDate)}<br><b>Next due:</b> ${fmtDate(c.dueDate)}</td>
+      <td style="${B}${P} height:70px; vertical-align:bottom; text-align:center"><div style="border-top:1px solid #000; margin:0 30px; padding-top:3px"><b>Authorised signature &amp; seal</b><br>For Conx Systems</div></td></tr>
     </table>
     <div style="font-size:8.5px; color:#555; margin-top:6px">This certificate is issued on the basis of hydrostatic testing carried out as per IS 2190 / relevant standards.</div>
   </div>`;
@@ -2209,6 +2205,17 @@ function renderCatering(){
         <div class="field"><label>Wording on invoice</label><input id="cfgNote" value="${escAttr(cfg.taxNote)}"></div>
         <div class="field"><label>LUT / GSTIN reference</label><input id="cfgLut" value="${escAttr(cfg.lut)}" placeholder="optional"></div>
       </div>
+      <div style="font-weight:600; margin:10px 0 6px">Invoice details</div>
+      <div class="row2">
+        <div class="field"><label>Client legal name</label><input id="cfgCLegal" value="${esc(cfg.clientLegal || '')}" placeholder="${esc(cfg.client)}"></div>
+        <div class="field"><label>Client GSTIN</label><input id="cfgCGstin" value="${esc(cfg.clientGstin || '')}" placeholder="optional"></div>
+      </div>
+      <div class="field"><label>Client billing address</label><input id="cfgCAddr" value="${esc(cfg.clientAddress || '')}"></div>
+      <div class="row2">
+        <div class="field"><label>Our GSTIN (Conx Systems)</label><input id="cfgOGstin" value="${esc(cfg.ourGstin || '')}" placeholder="optional"></div>
+        <div class="field"><label>SAC code</label><input id="cfgSac" value="${esc(cfg.sac || '')}" placeholder="optional"></div>
+      </div>
+      <div class="field"><label>Bank details for payment</label><textarea id="cfgBank" rows="2" placeholder="Bank, account no., IFSC, UPI">${esc(cfg.bank || '')}</textarea></div>
       <div style="display:flex; gap:8px; margin-top:6px"><button class="btn btn-primary sm" ${ro ? 'disabled' : ''} onclick="saveCatCfg()">Save</button><button class="btn btn-ghost sm" onclick="state.catCfgOpen=false; render();">Close</button></div>
       <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Changing the plan only affects days that have no planned number typed in. Past days you already edited stay as they are.</div>
     </div>` : ''}
@@ -2258,38 +2265,29 @@ function catRefresh(){
 async function saveCatCfg(){
   const g = id => document.getElementById(id), plan = {};
   for(let d = 0; d < 7; d++) plan[d] = Math.max(0, parseInt(g('cfgP' + d).value, 10) || 0);
-  const obj = {...catCfg(), id:'qualitest', plan, rate: Math.max(0, Number(g('cfgRate').value) || 0), taxPct: Math.max(0, Number(g('cfgTax').value) || 0), taxNote: g('cfgNote').value.trim(), lut: g('cfgLut').value.trim()};
+  const obj = {...catCfg(), id:'qualitest', plan, rate: Math.max(0, Number(g('cfgRate').value) || 0), taxPct: Math.max(0, Number(g('cfgTax').value) || 0), taxNote: g('cfgNote').value.trim(), lut: g('cfgLut').value.trim(), clientLegal: g('cfgCLegal').value.trim(), clientGstin: g('cfgCGstin').value.trim().toUpperCase(), clientAddress: g('cfgCAddr').value.trim(), ourGstin: g('cfgOGstin').value.trim().toUpperCase(), sac: g('cfgSac').value.trim(), bank: g('cfgBank').value.trim()};
   try{ await upsert('mealCfg', obj); state.catCfgOpen = false; toast('Saved.'); }catch(e){ toast(writeError(e)); }
   render();
 }
 function catInvoiceHTML(m){
-  const t = catTotals(m), cfg = t.cfg, B = 'border:1.5px solid #000;', P = 'padding:7px 9px; font-size:12px;';
+  const t = catTotals(m), cfg = t.cfg;
   const [y,mo] = m.split('-').map(Number), last = `${m}-${String(new Date(y, mo, 0).getDate()).padStart(2,'0')}`;
-  const no = 'CAT-' + m.replace('-', '');
-  const annex = t.days.filter(x => x.sold !== null).map(x => `<tr><td style="${B} ${P}">${esc(fmtDate(x.date))}</td><td style="${B} ${P}">${DOW[x.dow]}</td><td style="${B} ${P} text-align:right">${x.planned}</td><td style="${B} ${P} text-align:right">${x.sold}</td><td style="${B} ${P} text-align:right">${x.unsold}</td></tr>`).join('');
-  return `
-  <div style="font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">
-    <div style="display:flex; align-items:center; gap:10px; margin-bottom:6px"><img src="${CX_ICON_URI}" style="height:34px" alt="Cx"><img src="${LOGO_DATA_URI}" style="height:26px" alt="Conx Systems"></div>
-    <div style="font-size:10px; color:#444; margin-bottom:18px">${esc(COMPANY_ADDRESS)}</div>
-    <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-bottom:14px">
-      <div style="font-size:22px; font-weight:700; letter-spacing:.5px">INVOICE</div>
-      <div style="text-align:right; font-size:12px; line-height:1.6">Invoice no: <b>${esc(no)}</b><br>Date: <b>${esc(fmtDate(last))}</b></div>
-    </div>
-    <div style="font-size:12px; line-height:1.6; margin-bottom:16px"><b>Bill to:</b> ${esc(cfg.client)}<br><b>Service period:</b> ${esc(monthLabel(m))}<br><b>Service:</b> Cafeteria meals, unsold meals billed as per agreement${cfg.lut ? `<br><b>Ref:</b> ${esc(cfg.lut)}` : ''}</div>
-    <table style="width:100%; border-collapse:collapse; ${B}">
-      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">Description</td><td style="${B} ${P} font-weight:700; text-align:right">Qty</td><td style="${B} ${P} font-weight:700; text-align:right">Rate</td><td style="${B} ${P} font-weight:700; text-align:right">Amount</td></tr>
-      <tr><td style="${B} ${P}">Unsold meals (planned ${t.planned} less sold ${t.sold})</td><td style="${B} ${P} text-align:right">${t.unsold}</td><td style="${B} ${P} text-align:right">${inr2(cfg.rate)}</td><td style="${B} ${P} text-align:right">${inr2(t.base)}</td></tr>
-      ${t.tax ? `<tr><td colspan="3" style="${B} ${P} text-align:right">GST @ ${esc(cfg.taxPct)}%</td><td style="${B} ${P} text-align:right">${inr2(t.tax)}</td></tr>` : ''}
-      <tr><td colspan="3" style="${B} ${P} text-align:right; font-weight:700">Total</td><td style="${B} ${P} text-align:right; font-weight:700">${inr2(t.total)}</td></tr>
-    </table>
-    ${cfg.taxNote ? `<div style="font-size:11px; color:#444; margin-top:8px">${esc(cfg.taxNote)}</div>` : ''}
-    <div style="font-weight:700; font-size:12px; margin:22px 0 6px">Day-wise statement</div>
-    <table style="width:100%; border-collapse:collapse; ${B}">
-      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">Date</td><td style="${B} ${P} font-weight:700">Day</td><td style="${B} ${P} font-weight:700; text-align:right">Planned</td><td style="${B} ${P} font-weight:700; text-align:right">Sold</td><td style="${B} ${P} font-weight:700; text-align:right">Unsold</td></tr>
-      ${annex || `<tr><td colspan="5" style="${B} ${P} color:#999">No days logged yet.</td></tr>`}
-    </table>
-  </div>`;
+  const no = 'CAT-' + m.replace('-', ''), pct = Number(cfg.taxPct) || 0;
+  const head = dkHead({brand:'conx', name:'Conx Systems', address: COMPANY_ADDRESS.replace(/\.?\s*Mob:.*$/, ''), contact: 'Mobile: ' + COMPANY_MOBILE, gstin: cfg.ourGstin,
+    title: pct ? 'TAX INVOICE' : 'INVOICE', sub: 'Original for recipient', meta:[['Invoice no', no], ['Invoice date', fmtDate(last)], ['Service period', monthLabel(m)], ['Place of supply', cfg.clientGstin ? dkPlace(cfg.clientGstin) : '']]});
+  const parties = dkParties('conx', [{title:'Bill to', html: dkLines([[null, cfg.clientLegal || cfg.client], ['Address', cfg.clientAddress], ['GSTIN', cfg.clientGstin, true]])},
+    {title:'Service', html: dkLines([['Description', 'Cafeteria meals'], ['Basis', 'Unsold meals billed as per agreement'], ['Rate', inr2(cfg.rate) + ' per meal'], ['Reference', cfg.lut]])}]);
+  const cols = [{h:'#', w:'6%', al:'center'}, {h:'Description of service'}, ...(cfg.sac ? [{h:'SAC', w:'11%', al:'center'}] : []), {h:'Qty', w:'9%', al:'right'}, {h:'Rate (₹)', w:'14%', al:'right'}, {h:'Amount (₹)', w:'16%', al:'right'}];
+  const items = dkTable('conx', cols, [['1', `Unsold meals for ${esc(monthLabel(m))}<div style="color:#6b7080; font-size:10px">Planned ${t.planned} less sold ${t.sold}, over ${t.logged} days</div>`, ...(cfg.sac ? [esc(cfg.sac)] : []), String(t.unsold), inr2(cfg.rate).replace('₹', ''), inr2(t.base).replace('₹', '')]]);
+  const tot = dkTotals('conx', [['Taxable value', inr2(t.base)], ...(t.tax ? dkGstSplit(t.tax, pct, cfg.ourGstin, cfg.clientGstin) : []), ['Invoice total', inr2(t.total), true]],
+    dkWords(t.total) + (cfg.taxNote ? `<div style="margin-top:8px; font-size:10.5px; color:#4b5160">${esc(cfg.taxNote)}</div>` : ''));
+  const sign = dkSign('conx', {bank: cfg.bank, forName: 'Conx Systems'});
+  const rows = t.days.filter(x => x.sold !== null);
+  const annex = `<div style="page-break-before:always; margin-top:30px"></div>` + dkSection('conx', `Annexure: day-wise statement, ${monthLabel(m)}`, dkTable('conx', [{h:'Date', w:'22%'}, {h:'Day', w:'14%'}, {h:'Planned', al:'right'}, {h:'Sold', al:'right'}, {h:'Unsold', al:'right'}],
+    rows.length ? rows.map(x => [esc(fmtDate(x.date)), DOW[x.dow], String(x.planned), String(x.sold), String(x.unsold)]).concat([['<b>Total</b>', '', `<b>${t.planned}</b>`, `<b>${t.sold}</b>`, `<b>${t.unsold}</b>`]]) : [['No days logged yet.', '', '', '', '']]));
+  return dkWrap(head + parties + items + tot + sign + dkFoot('conx', 'This is a computer generated invoice.', 'Conx Systems · ' + no) + annex);
 }
+
 function renderCatInvoice(){
   const m = state.catInvoice;
   return `
@@ -2324,6 +2322,75 @@ async function downloadCatInvoicePDF(){
   }catch(e){ toast('Could not make the PDF. Check your connection and try again.'); }
   finally{ if(host) host.remove(); if(btn){ btn.disabled = false; btn.textContent = label; } }
 }
+
+// ===================== Document kit: one professional layout for every document that is sent out =====================
+const DK = {conx:{c:'#2E3A8C', t:'#EEF0FA'}, eco:{c:'#1D8099', t:'#E8F5F8'}};
+const DK_FONT = "font-family:'Segoe UI',Calibri,Arial,sans-serif; color:#1f2430; font-size:11.5px; line-height:1.45;";
+function dkWrap(inner){ return `<div style="${DK_FONT}">${inner}</div>`; }
+function dkLogo(brand){ return brand === 'eco' ? `<img src="${ECO_LOGO_URI}" alt="EcoSpace" style="height:60px; width:auto; display:block">` : `<div style="display:flex; align-items:center; gap:8px"><img src="${CX_ICON_URI}" alt="" style="height:38px; width:auto; display:block"><img src="${LOGO_DATA_URI}" alt="Conx Systems" style="height:22px; width:auto; display:block"></div>`; }
+// seller block left, title and reference box right
+function dkHead(o){
+  const k = DK[o.brand], meta = (o.meta || []).filter(r => r && r[1] !== undefined && r[1] !== null && r[1] !== '');
+  return `<table style="width:100%; border-collapse:collapse; margin-bottom:16px"><tr>
+    <td style="vertical-align:top; padding:0; width:58%; font-size:11.5px">${dkLogo(o.brand)}
+      <div style="margin-top:9px; font-weight:700; font-size:13px; color:#1f2430">${esc(o.name)}</div>
+      ${o.address ? `<div style="color:#4b5160; font-size:10.5px; max-width:370px">${esc(o.address)}</div>` : ''}
+      ${o.contact ? `<div style="color:#4b5160; font-size:10.5px">${esc(o.contact)}</div>` : ''}
+      ${o.gstin ? `<div style="font-size:10.5px; margin-top:2px"><b>GSTIN:</b> ${esc(o.gstin)}</div>` : ''}</td>
+    <td style="vertical-align:top; padding:0; text-align:right; font-size:11.5px">
+      <div style="font-size:21px; font-weight:800; letter-spacing:1px; color:${k.c}">${esc(o.title)}</div>
+      ${o.sub ? `<div style="font-size:10px; color:#6b7080; margin-top:1px">${o.sub}</div>` : ''}
+      ${o.stamp ? `<div style="display:inline-block; margin-top:6px; border:2px solid #b00020; color:#b00020; font-weight:800; letter-spacing:1px; padding:2px 10px; border-radius:4px; font-size:12px">${esc(o.stamp)}</div>` : ''}
+      ${meta.length ? `<table style="border-collapse:collapse; margin:10px 0 0 auto; font-size:11px">${meta.map(([l, v]) => `<tr><td style="padding:3px 10px; text-align:left; color:#4b5160; background:${k.t}; border:1px solid #c9cdd8">${esc(l)}</td><td style="padding:3px 10px; text-align:right; font-weight:700; border:1px solid #c9cdd8; white-space:nowrap">${esc(v)}</td></tr>`).join('')}</table>` : ''}</td>
+  </tr></table>
+  <div style="height:3px; background:${k.c}; margin-bottom:14px"></div>`;
+}
+// one or two party boxes side by side
+function dkParties(brand, boxes){
+  const k = DK[brand], bx = boxes.filter(Boolean);
+  return `<table style="width:100%; border-collapse:separate; border-spacing:0; margin-bottom:14px; table-layout:fixed"><tr>${bx.map((b, i) => `<td style="vertical-align:top; padding:0; ${i ? 'padding-left:12px;' : ''}">
+    <div style="border:1px solid #c9cdd8; border-radius:6px; overflow:hidden; height:100%">
+      <div style="background:${k.t}; color:${k.c}; font-weight:700; font-size:10px; letter-spacing:.8px; text-transform:uppercase; padding:5px 10px">${esc(b.title)}</div>
+      <div style="padding:7px 10px 8px; font-size:11.5px; line-height:1.5">${b.html}</div></div></td>`).join('')}</tr></table>`;
+}
+function dkLines(lines){ return lines.filter(l => l && l[1]).map(([lab, v, bold]) => lab ? `<div><span style="color:#6b7080">${esc(lab)}:</span> ${bold ? '<b>' + esc(v) + '</b>' : esc(v)}</div>` : `<div style="font-weight:700; font-size:12px">${esc(v)}</div>`).join(''); }
+// item table. cols: [{h, w, al}] ; rows: arrays of html strings
+function dkTable(brand, cols, rows){
+  const k = DK[brand], td = 'padding:6px 8px; border:1px solid #c9cdd8; vertical-align:top;';
+  return `<table style="width:100%; border-collapse:collapse; table-layout:fixed; font-size:11px">
+    <colgroup>${cols.map(c => `<col${c.w ? ` style="width:${c.w}"` : ''}>`).join('')}</colgroup>
+    <thead><tr>${cols.map(c => `<th style="${td} background:${k.c}; color:#fff; border-color:${k.c}; font-weight:700; font-size:10.5px; text-align:${c.al || 'left'}">${esc(c.h)}</th>`).join('')}</tr></thead>
+    <tbody>${rows.map((r, i) => `<tr style="${i % 2 ? 'background:#fafbfd' : ''}">${r.map((v, j) => `<td style="${td} text-align:${cols[j].al || 'left'}; overflow-wrap:anywhere">${v}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+}
+// right-aligned totals box. rows: [label, value, strong]
+function dkTotals(brand, rows, leftHtml){
+  const k = DK[brand];
+  return `<table style="width:100%; border-collapse:collapse; margin-top:10px"><tr>
+    <td style="vertical-align:top; padding:0 14px 0 0; font-size:11.5px">${leftHtml || ''}</td>
+    <td style="vertical-align:top; padding:0; width:44%"><table style="width:100%; border-collapse:collapse; font-size:11.5px">${rows.filter(Boolean).map(([l, v, s]) => s
+      ? `<tr><td style="padding:7px 10px; background:${k.c}; color:#fff; font-weight:700">${esc(l)}</td><td style="padding:7px 10px; background:${k.c}; color:#fff; font-weight:800; text-align:right; font-size:13px; white-space:nowrap">${v}</td></tr>`
+      : `<tr><td style="padding:5px 10px; border-bottom:1px solid #e1e4ec; color:#4b5160">${esc(l)}</td><td style="padding:5px 10px; border-bottom:1px solid #e1e4ec; text-align:right; white-space:nowrap">${v}</td></tr>`).join('')}</table></td></tr></table>`;
+}
+function dkWords(n){ return `<div style="font-size:10px; color:#6b7080; text-transform:uppercase; letter-spacing:.6px">Amount in words</div><div style="font-weight:700; font-size:11.5px">Indian Rupees ${esc(esWords(n))}${Math.round((Math.abs(Number(n) || 0) % 1) * 100) ? ' and ' + esc(esWords(Math.round((Math.abs(Number(n)) % 1) * 100))) + ' Paise' : ''} Only</div>`; }
+function dkSection(brand, title, html){ return `<div style="margin-top:14px"><div style="font-size:10px; font-weight:700; letter-spacing:.8px; text-transform:uppercase; color:${DK[brand].c}; margin-bottom:4px">${esc(title)}</div>${html}</div>`; }
+// bank details left, signature right; or two signatures
+function dkSign(brand, o){
+  const sig = (label, name) => `<div style="text-align:center"><div style="height:46px"></div><div style="border-top:1px solid #1f2430; padding-top:4px; font-size:10.5px">${esc(label)}</div>${name ? `<div style="font-size:10px; color:#6b7080">${esc(name)}</div>` : ''}</div>`;
+  const left = o.left !== undefined ? o.left : (o.bank ? `<div style="font-size:10px; font-weight:700; letter-spacing:.8px; text-transform:uppercase; color:${DK[brand].c}; margin-bottom:3px">Bank details</div><div style="white-space:pre-line; font-size:11px">${esc(o.bank)}</div>` : '');
+  return `<table style="width:100%; border-collapse:collapse; margin-top:22px; page-break-inside:avoid"><tr>
+    <td style="vertical-align:top; padding:0 20px 0 0; width:56%; font-size:11.5px">${left}</td>
+    <td style="vertical-align:top; padding:0; font-size:11.5px"><div style="text-align:center; font-weight:700; font-size:11px">For ${esc(o.forName)}</div>${sig('Authorised signatory')}</td></tr></table>`;
+}
+function dkFoot(brand, line, name){ return `<div style="margin-top:26px; padding-top:7px; border-top:1px solid #d5d8e1; display:flex; justify-content:space-between; font-size:9.5px; color:#8a8f9c"><span>${esc(line)}</span><span>${esc(name)}</span></div>`; }
+function dkGstSplit(gst, pct, ourGstin, theirGstin){
+  const a = String(ourGstin || '29').slice(0, 2), b = String(theirGstin || '').slice(0, 2);
+  const inter = /^\d\d$/.test(b) && /^\d\d$/.test(a) && a !== b, g = Math.round((Number(gst) || 0) * 100) / 100;
+  if(inter) return [[`IGST @ ${pct}%`, inr2(g)]];
+  const c = Math.round(g * 50) / 100;
+  return [[`CGST @ ${pct / 2}%`, inr2(c)], [`SGST @ ${pct / 2}%`, inr2(Math.round((g - c) * 100) / 100)]];
+}
+const GST_STATES = {'29':'Karnataka','33':'Tamil Nadu','32':'Kerala','36':'Telangana','37':'Andhra Pradesh','27':'Maharashtra','07':'Delhi','06':'Haryana','09':'Uttar Pradesh','24':'Gujarat','19':'West Bengal','30':'Goa'};
+function dkPlace(gstin){ const c = String(gstin || '').slice(0, 2); return GST_STATES[c] ? `${GST_STATES[c]} (${c})` : (/^\d\d$/.test(c) ? c : 'Karnataka (29)'); }
 
 // ---------- Cafeteria stock ----------
 function cafeRowsFor(date){
@@ -2776,25 +2843,23 @@ async function saveEsCfg(){
 
 // ----- invoice document + view -----
 function esInvoiceHTML(inv){
-  const cfg = esCfg(), B = 'border:1.5px solid #000;', P = 'padding:7px 9px; font-size:12px;', pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)));
-  const bal = esBalance(inv);
-  return `<div style="font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">
-    ${esDocHead(cfg, 'TAX INVOICE', inv.status === 'Cancelled' ? '<div style="color:#b00020; font-weight:700">CANCELLED</div>' : '')}
-    <div style="display:flex; justify-content:space-between; font-size:12px; line-height:1.6; margin-bottom:16px">
-      <div><b>Bill to:</b> ${esc(inv.legalName || inv.party)}${inv.address ? '<br>' + esc(inv.address) : ''}${inv.contact && inv.contact !== inv.party ? '<br>Attn: ' + esc(inv.contact) : ''}${inv.gstin ? '<br><b>GSTIN:</b> ' + esc(inv.gstin) : ''}</div>
-      <div style="text-align:right">Invoice no: <b>${esc(inv.no)}</b><br>Date: <b>${esc(fmtDate(inv.date))}</b><br>Due: <b>${esc(fmtDate(inv.dueDate))}</b></div></div>
-    <table style="width:100%; border-collapse:collapse; ${B}">
-      <tr style="background:#eee"><td style="${B} ${P} font-weight:700">#</td><td style="${B} ${P} font-weight:700">Description</td><td style="${B} ${P} font-weight:700">SAC</td><td style="${B} ${P} font-weight:700; text-align:right">Qty</td><td style="${B} ${P} font-weight:700; text-align:right">Rate</td><td style="${B} ${P} font-weight:700; text-align:right">Amount</td></tr>
-      ${inv.lines.map((l, i) => `<tr><td style="${B} ${P}">${i + 1}</td><td style="${B} ${P}">${esc(l.desc)}</td><td style="${B} ${P}">${esc(cfg.sac)}</td><td style="${B} ${P} text-align:right">${l.qty}</td><td style="${B} ${P} text-align:right">${inr2(l.rate)}</td><td style="${B} ${P} text-align:right">${inr2(l.amount)}</td></tr>`).join('')}
-      <tr><td colspan="5" style="${B} ${P} text-align:right">Total before GST</td><td style="${B} ${P} text-align:right">${inr2(inv.base)}</td></tr>
-      <tr><td colspan="5" style="${B} ${P} text-align:right">GST @ ${inv.gstPct}%</td><td style="${B} ${P} text-align:right">${inr2(inv.gst)}</td></tr>
-      <tr><td colspan="5" style="${B} ${P} text-align:right; font-weight:700">Total</td><td style="${B} ${P} text-align:right; font-weight:700">${inr2(inv.total)}</td></tr>
-    </table>
-    ${pays.length ? `<div style="font-size:12px; margin-top:14px"><b>Payments received</b>${pays.map(p => `<div>${esc(fmtDate(p.date))} · ${esc(p.mode || '')}${p.ref ? ' · ' + esc(p.ref) : ''}: ${inr2(p.amount)}${Number(p.amount) < 0 ? ' (reversal)' : ''}</div>`).join('')}<div style="margin-top:4px"><b>Balance due: ${inr2(bal)}</b></div></div>` : ''}
-    ${inv.note ? `<div style="font-size:11.5px; margin-top:12px">${esc(inv.note)}</div>` : ''}
-    ${cfg.bank ? `<div style="font-size:11.5px; margin-top:14px; white-space:pre-line"><b>Pay to:</b> ${esc(cfg.bank)}</div>` : ''}
-    ${esDocFoot(cfg, 'This is a computer generated invoice.')}</div>`;
+  const cfg = esCfg(), pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const bal = esBalance(inv), paid = esPaid(inv), pct = Number(inv.gstPct) || ES_GST;
+  const head = dkHead({brand:'eco', name: cfg.name || 'EcoSpace', address: cfg.address, gstin: cfg.gstin, title:'TAX INVOICE', sub:'Original for recipient', stamp: inv.status === 'Cancelled' ? 'CANCELLED' : '',
+    meta:[['Invoice no', inv.no], ['Invoice date', fmtDate(inv.date)], ['Due date', inv.dueDate ? fmtDate(inv.dueDate) : ''], ['Place of supply', dkPlace(inv.gstin)]]});
+  const billTo = dkLines([[null, inv.legalName || inv.party], ['Address', inv.address], ['Attn', inv.contact && inv.contact !== inv.party ? inv.contact : ''], ['GSTIN', inv.gstin, true]]);
+  const about = dkLines([['Billing period', inv.period ? monthLabel(inv.period) : (inv.date ? monthLabel(String(inv.date).slice(0, 7)) : '')], ['Type', inv.kind === 'aggregator' ? 'Aggregator billing' : 'Member billing'], ['Status', inv.status === 'Cancelled' ? 'Cancelled' : esInvStatus(inv)]]);
+  const items = dkTable('eco', [{h:'#', w:'6%', al:'center'}, {h:'Description of service'}, {h:'SAC', w:'11%', al:'center'}, {h:'Qty', w:'8%', al:'right'}, {h:'Rate (₹)', w:'14%', al:'right'}, {h:'Amount (₹)', w:'16%', al:'right'}],
+    inv.lines.map((l, i) => [String(i + 1), esc(l.desc), esc(cfg.sac), esc(l.qty), inr2(l.rate).replace('₹', ''), inr2(l.amount).replace('₹', '')]));
+  const tot = dkTotals('eco', [['Taxable value', inr2(inv.base)], ...dkGstSplit(inv.gst, pct, cfg.gstin, inv.gstin), ['Invoice total', inr2(inv.total), true],
+    pays.length ? ['Received', inr2(paid)] : null, pays.length ? ['Balance due', '<b>' + inr2(bal) + '</b>'] : null], dkWords(inv.total));
+  const payTbl = pays.length ? dkSection('eco', 'Payments received', dkTable('eco', [{h:'Date', w:'18%'}, {h:'Mode', w:'16%'}, {h:'Reference'}, {h:'Amount (₹)', w:'20%', al:'right'}],
+    pays.map(p => [esc(fmtDate(p.date)), esc(p.mode || ''), esc((p.ref || '') + (Number(p.amount) < 0 ? ' (reversal)' : '')), inr2(p.amount).replace('₹', '')]))) : '';
+  const notes = inv.note ? dkSection('eco', 'Notes', `<div>${esc(inv.note)}</div>`) : '';
+  return dkWrap(head + dkParties('eco', [{title:'Bill to', html: billTo}, {title:'Invoice details', html: about}]) + items + tot + payTbl + notes +
+    dkSign('eco', {bank: cfg.bank, forName: cfg.name || 'EcoSpace'}) + dkFoot('eco', 'This is a computer generated invoice.', (cfg.name || 'EcoSpace') + ' · Co-working | Virtual office'));
 }
+
 function renderEsInvoice(){
   const inv = state.esInvoices.find(x => x.id === state.esInvView); if(!inv) return '';
   const pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.at).localeCompare(String(b.at)));
@@ -2852,62 +2917,56 @@ async function downloadEsInvoicePDF(){
 
 
 // ===================== EcoSpace documents: shared logo header, receipts, deposit papers =====================
-function esDocHead(cfg, title, extra){
-  return `<div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:18px; padding-bottom:12px; border-bottom:2px solid #2A9DB8">
-    <div style="display:flex; gap:14px; align-items:flex-start"><img src="${ECO_LOGO_URI}" alt="EcoSpace" style="height:62px; width:auto; display:block">
-      <div><div style="font-size:15px; font-weight:700; color:#3F5A6A">${esc(cfg.name || 'EcoSpace')}</div>
-      <div style="font-size:10.5px; color:#444; line-height:1.5; max-width:330px">${esc(cfg.address)}</div>${cfg.gstin ? `<div style="font-size:11px; margin-top:3px"><b>GSTIN:</b> ${esc(cfg.gstin)}</div>` : ''}</div></div>
-    <div style="text-align:right"><div style="font-size:20px; font-weight:700; letter-spacing:.5px; color:#1D8099">${esc(title)}</div>${extra || ''}</div></div>`;
-}
-function esDocFoot(cfg, line){
-  return `<div style="font-size:10.5px; color:#666; margin-top:22px; padding-top:8px; border-top:1px solid #ddd">${esc(line)}<br>${esc(cfg.name || 'EcoSpace')} · Co-working | Virtual office</div>`;
-}
 function esWords(n){
-  n = Math.round(Math.abs(Number(n) || 0));
+  n = Math.floor(Math.abs(Number(n) || 0));
   if(n === 0) return 'Zero';
   const a = ['','One','Two','Three','Four','Five','Six','Seven','Eight','Nine','Ten','Eleven','Twelve','Thirteen','Fourteen','Fifteen','Sixteen','Seventeen','Eighteen','Nineteen'], b = ['','','Twenty','Thirty','Forty','Fifty','Sixty','Seventy','Eighty','Ninety'];
   const two = x => x < 20 ? a[x] : b[Math.floor(x / 10)] + (x % 10 ? ' ' + a[x % 10] : '');
   const three = x => (x >= 100 ? a[Math.floor(x / 100)] + ' Hundred' + (x % 100 ? ' ' : '') : '') + (x % 100 ? two(x % 100) : '');
   const parts = [[10000000,'Crore'],[100000,'Lakh'],[1000,'Thousand']]; let out = [];
-  for(const [v, nm] of parts){ if(n >= v){ out.push(two(Math.floor(n / v)) + ' ' + nm); n %= v; } }
+  for(const [v, nm] of parts){ if(n >= v){ out.push((v === 10000000 ? esWords(Math.floor(n / v)) : two(Math.floor(n / v))) + ' ' + nm); n %= v; } }
   if(n > 0) out.push(three(n));
   return out.join(' ');
 }
-function esDocRows(rows){
-  return `<table style="width:100%; border-collapse:collapse; margin-top:6px">${rows.filter(r => r && r[1] !== undefined && r[1] !== '').map(r => `<tr><td style="padding:7px 9px; font-size:12px; border:1.5px solid #000; background:#f3f3f3; width:34%; font-weight:700">${esc(r[0])}</td><td style="padding:7px 9px; font-size:12px; border:1.5px solid #000">${esc(r[1])}</td></tr>`).join('')}</table>`;
-}
 function esOpenDoc(kind, id){ state.esDoc = {kind, id}; render(); }
 function esDocHTML(d){
-  const cfg = esCfg(); const wrap = inner => `<div style="font-family:Calibri,Arial,sans-serif; color:#1a1a1a;">${inner}</div>`;
+  const cfg = esCfg(), nm = cfg.name || 'EcoSpace', foot = t => dkFoot('eco', t, nm + ' · Co-working | Virtual office');
+  const detail = rows => dkTable('eco', [{h:'Particulars', w:'38%'}, {h:'Details'}], rows.filter(r => r && r[1] !== undefined && r[1] !== '').map(r => [`<b>${esc(r[0])}</b>`, r[2] ? r[1] : esc(r[1])]));
+  const headOf = (title, meta) => dkHead({brand:'eco', name: nm, address: cfg.address, gstin: cfg.gstin, title, meta});
   if(d.kind === 'receipt'){
-    const p = state.esPayments.find(x => x.id === d.id); if(!p) return wrap('<div>Payment not found.</div>');
+    const p = state.esPayments.find(x => x.id === d.id); if(!p) return dkWrap('<div>Payment not found.</div>');
     const inv = state.esInvoices.find(x => x.id === p.invoiceId) || {};
     const all = state.esPayments.filter(x => x.invoiceId === p.invoiceId && Number(x.amount) > 0).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.at).localeCompare(String(b.at)));
     const idx = all.findIndex(x => x.id === p.id) + 1;
     const paidTo = state.esPayments.filter(x => x.invoiceId === p.invoiceId && (String(x.date) < String(p.date) || (String(x.date) === String(p.date) && String(x.at || '') <= String(p.at || '')))).reduce((t, x) => t + (Number(x.amount) || 0), 0);
     const balAfter = Math.max(0, Math.round(((Number(inv.total) || 0) - paidTo) * 100) / 100);
-    return wrap(`${esDocHead(cfg, 'PAYMENT RECEIPT')}
-      <div style="display:flex; justify-content:space-between; font-size:12px; line-height:1.6; margin-bottom:14px"><div><b>Received from:</b> ${esc(inv.legalName || inv.party || '')}${inv.address ? '<br>' + esc(inv.address) : ''}</div><div style="text-align:right">Receipt no: <b>${esc(String(inv.no || '') + '/R' + idx)}</b><br>Date: <b>${esc(fmtDate(p.date))}</b></div></div>
-      ${esDocRows([['Against invoice', inv.no], ['Invoice total', inr2(inv.total)], ['Amount received', inr2(p.amount)], ['Amount in words', 'Rupees ' + esWords(p.amount) + ' only'], ['Payment mode', p.mode], ['Reference', p.ref], ['Balance after this payment', inr2(balAfter)], ['Note', p.note]])}
-      <div style="font-size:12px; margin-top:34px; text-align:right">For ${esc(cfg.name || 'EcoSpace')}<br><br><br>Authorised signatory</div>
-      ${esDocFoot(cfg, 'This is a computer generated receipt.')}`);
+    return dkWrap(headOf('PAYMENT RECEIPT', [['Receipt no', String(inv.no || '') + '/R' + idx], ['Receipt date', fmtDate(p.date)]]) +
+      dkParties('eco', [{title:'Received from', html: dkLines([[null, inv.legalName || inv.party], ['Address', inv.address], ['GSTIN', inv.gstin, true]])}, {title:'Against invoice', html: dkLines([['Invoice no', inv.no, true], ['Invoice date', inv.date ? fmtDate(inv.date) : ''], ['Invoice total', inr2(inv.total)]])}]) +
+      detail([['Amount received', `<b style="font-size:13px">${inr2(p.amount)}</b>`, true], ['Payment mode', p.mode], ['Reference / UTR', p.ref], ['Balance after this payment', inr2(balAfter)], ['Note', p.note]]) +
+      `<div style="margin-top:12px">${dkWords(p.amount)}</div>` +
+      dkSign('eco', {left:'', forName: nm}) + foot('This is a computer generated receipt.'));
   }
-  const m = state.esMembers.find(x => x.id === d.id); if(!m) return wrap('<div>Member not found.</div>');
-  const who = esName(m);
+  const m = state.esMembers.find(x => x.id === d.id); if(!m) return dkWrap('<div>Member not found.</div>');
+  const who = esName(m), plan = [m.space, ES_TYPES[m.type] || m.type].filter(Boolean).join(' · '), period = m.start ? fmtDate(m.start) + (m.end ? ' to ' + fmtDate(m.end) : '') : '';
+  const party = t => ({title: t, html: dkLines([[null, who], ['Address', m.address], ['GSTIN', m.gstin, true]])});
+  const planBox = {title:'Plan', html: dkLines([['Space / plan', plan], ['Plan period', period]])};
   if(d.kind === 'dep'){
-    return wrap(`${esDocHead(cfg, 'DEPOSIT RECEIPT')}
-      <div style="font-size:12px; line-height:1.6; margin-bottom:14px"><b>Received from:</b> ${esc(who)}${m.address ? '<br>' + esc(m.address) : ''}</div>
-      ${esDocRows([['Security deposit', inr2(m.deposit)], ['Amount in words', 'Rupees ' + esWords(m.deposit) + ' only'], ['Space / plan', [m.space, ES_TYPES[m.type] || m.type].filter(Boolean).join(' · ')], ['Plan period', m.start ? fmtDate(m.start) + (m.end ? ' to ' + fmtDate(m.end) : '') : ''], ['Status', m.depositStatus === 'refunded' ? 'Returned' + (m.refundDate ? ' on ' + fmtDate(m.refundDate) : '') : 'Held by ' + (cfg.name || 'EcoSpace')]])}
-      <div style="font-size:11.5px; margin-top:12px">This deposit is held by ${esc(cfg.name || 'EcoSpace')} and is to be returned at the end of the plan.</div>
-      <div style="font-size:12px; margin-top:34px; text-align:right">For ${esc(cfg.name || 'EcoSpace')}<br><br><br>Authorised signatory</div>
-      ${esDocFoot(cfg, 'This is a computer generated receipt.')}`);
+    return dkWrap(headOf('DEPOSIT RECEIPT', [['Receipt no', 'DEP-' + String(m.id).replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()], ['Date', m.start ? fmtDate(m.start) : fmtDate(todayStr())]]) +
+      dkParties('eco', [party('Received from'), planBox]) +
+      detail([['Refundable security deposit', `<b style="font-size:13px">${inr2(m.deposit)}</b>`, true], ['Status', m.depositStatus === 'refunded' ? 'Returned' + (m.refundDate ? ' on ' + fmtDate(m.refundDate) : '') : 'Held by ' + nm]]) +
+      `<div style="margin-top:12px">${dkWords(m.deposit)}</div>` +
+      dkSection('eco', 'Terms', `<div>This interest-free security deposit is held by ${esc(nm)} for the plan above and is refundable at the end of the plan, after adjusting any dues.</div>`) +
+      dkSign('eco', {left:'', forName: nm}) + foot('This is a computer generated receipt.'));
   }
-  return wrap(`${esDocHead(cfg, 'DEPOSIT REFUND')}
-    <div style="font-size:12px; line-height:1.6; margin-bottom:14px"><b>Returned to:</b> ${esc(who)}</div>
-    ${esDocRows([['Deposit returned', inr2(m.deposit)], ['Amount in words', 'Rupees ' + esWords(m.deposit) + ' only'], ['Returned on', m.refundDate ? fmtDate(m.refundDate) : ''], ['Space / plan', [m.space, ES_TYPES[m.type] || m.type].filter(Boolean).join(' · ')], ['Plan period', m.start ? fmtDate(m.start) + (m.end ? ' to ' + fmtDate(m.end) : '') : '']])}
-    <div style="font-size:12px; margin-top:34px; display:flex; justify-content:space-between"><div>Received by member<br><br><br>Signature</div><div style="text-align:right">For ${esc(cfg.name || 'EcoSpace')}<br><br><br>Authorised signatory</div></div>
-    ${esDocFoot(cfg, 'This is a computer generated document.')}`);
+  const sigL = `<div style="text-align:center"><div style="font-weight:700; font-size:11px">Received by</div><div style="height:46px"></div><div style="border-top:1px solid #1f2430; padding-top:4px; font-size:10.5px">Member signature</div><div style="font-size:10px; color:#6b7080">${esc(who)}</div></div>`;
+  return dkWrap(headOf('DEPOSIT REFUND', [['Voucher no', 'REF-' + String(m.id).replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()], ['Date', m.refundDate ? fmtDate(m.refundDate) : '']]) +
+    dkParties('eco', [party('Returned to'), planBox]) +
+    detail([['Security deposit returned', `<b style="font-size:13px">${inr2(m.deposit)}</b>`, true], ['Returned on', m.refundDate ? fmtDate(m.refundDate) : '']]) +
+    `<div style="margin-top:12px">${dkWords(m.deposit)}</div>` +
+    dkSection('eco', 'Declaration', `<div>The member confirms receipt of the security deposit shown above in full and final settlement of the deposit for this plan.</div>`) +
+    dkSign('eco', {left: sigL, forName: nm}) + foot('This is a computer generated document.'));
 }
+
 function renderEsDoc(){
   const d = state.esDoc; if(!d) return '';
   return `
