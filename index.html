@@ -698,9 +698,14 @@ async function loadRole(){
     if(c.data && c.data.client_name){ state.role = 'client'; state.clientName = c.data.client_name; state.clientSites = Array.isArray(c.data.sites) ? c.data.sites : []; state.readOnly = true; return; }
     const st = await SB.from('staff_users').select('user_id').eq('user_id', uid).maybeSingle();
     if(st.error) throw st.error;
-    if(!st.data) state.role = 'none';
+    if(!st.data){
+      state.role = 'none';
+      const sa = await SB.from('site_access').select('role').eq('user_id', uid).maybeSingle();
+      if(!sa.error && sa.data && (sa.data.role === 'meal' || sa.data.role === 'cafe')) state.role = sa.data.role;
+    }
   }catch(e){
     // offline: fall back to the role last seen on this device
+    if(cached && (cached.role === 'meal' || cached.role === 'cafe')){ state.role = cached.role; }
     if(cached && cached.role === 'client'){ state.role = 'client'; state.clientName = cached.clientName || ''; state.clientSites = cached.clientSites || []; state.readOnly = true; }
   }
 }
@@ -709,6 +714,7 @@ async function enter(){
   state.needLogin = false; state.loaded = false; state.syncError = null;
   await loadRole();
   if(state.role === 'none'){ state.loaded = true; render(); return; }
+  if(isSite()) state.tab = state.role === 'meal' ? 'catering' : 'cafe';
   const saved = readCache();   // show the copy on this device straight away
   if(saved){ KINDS.forEach(k => state[k] = Array.isArray(saved[k]) ? saved[k] : []); state.loaded = true; }
   render();
@@ -717,6 +723,7 @@ async function enter(){
   state.loaded = true;
   state.mode = 'sync';
   if(state.role === 'staff') migrateAssets();
+  if(isSite()) state.tab = state.role === 'meal' ? 'catering' : 'cafe';
   if(state.role === 'staff') loadBackupEmail().then(() => softRender());
   render();
   startRealtime();
@@ -1829,6 +1836,23 @@ async function loadAccessList(){
 function accPickCompany(v){ state.access.company = v; state.access.sites = []; render(); }
 function accToggleSite(site){ const i = state.access.sites.indexOf(site); if(i<0) state.access.sites.push(site); else state.access.sites.splice(i,1); render(); }
 function accSetEmail(v){ state.access.email = v; }
+async function loadSiteList(){
+  try{ const {data, error} = await SB.rpc('list_site'); if(error) throw error; state.access.site = data || []; state.access.siteErr = false; }
+  catch(e){ state.access.site = []; state.access.siteErr = true; }
+  softRender();
+}
+async function accSite(role){
+  const a = state.access, email = ((document.getElementById('accEmail')||{}).value || a.email || '').trim();
+  if(!email || !/@/.test(email)){ a.msg = {kind:'err', text:'Enter the login email first.'}; render(); return; }
+  a.busy = true; a.msg = {kind:'ok', text:'Saving…'}; render();
+  try{
+    const {data, error} = await SB.rpc('set_site', {p_email: email, p_role: role}); if(error) throw error;
+    if(data === 'NOUSER') a.msg = {kind:'err', text:'No login with that email yet. In Supabase > Authentication > Users, add the user first, then come back.'};
+    else if(data === 'STAFF') a.msg = {kind:'err', text:'That login is staff already. Use a different email for the on-site person.'};
+    else { a.msg = {kind:'ok', text: role === 'none' ? email + ' on-site access removed.' : email + (role === 'meal' ? ' can now enter meals sold only.' : ' can now enter cafeteria stock only.')}; a.email = ''; }
+  }catch(e){ a.msg = {kind:'err', text:'Could not save. Run the on-site login SQL in Supabase once, then try again.'}; }
+  a.busy = false; await loadSiteList();
+}
 async function accSave(role){
   const a = state.access; const email = (document.getElementById('accEmail')||{}).value || a.email;
   if(!email || !/@/.test(email)){ a.msg = {kind:'err', text:'Enter the login email first.'}; render(); return; }
@@ -1844,6 +1868,7 @@ async function accSave(role){
     a.email=''; a.sites=[]; a.busy=false; await loadAccessList();
   }catch(e){ a.busy=false; a.msg={kind:'err', text: /not allowed/i.test(JSON.stringify(e)) ? 'Only staff can change access.' : 'Could not save. Run supabase/client-access.sql once, then try again.'}; render(); }
 }
+function accSiteRemove(email){ state.access.email = email; accSite('none'); }
 async function accRevoke(email){
   state.access.busy = true; render();
   try{ const {data, error} = await SB.rpc('revoke_access', {p_email: email}); if(error) throw error; state.access.msg = {kind:'ok', text: email+' now has no access.'}; }
@@ -2041,9 +2066,27 @@ function renderCatering(){
     ${dtable(cols, rows, emptyBox('cal', 'No days', ''))}
     <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Enter the number of meals sold each day. Unsold = planned minus sold, billed at ${inr0(cfg.rate)} each. For a holiday, set Planned to 0.</div>`;
 }
+
+function catKpiSite(m){
+  const t = catTotals(m);
+  return `<div class="kpis">${kpiBox('cal', 'Meals planned', t.planned, `${t.logged} days entered`)}${kpiBox('users', 'Meals sold', t.sold, 'this month')}${kpiBox('box', 'Unsold', t.unsold, 'this month')}</div>`;
+}
+function renderMealEntry(){
+  const m = state.catMonth || todayStr().slice(0,7), t = catTotals(m);
+  const cols = [{h:'Date'},{h:'Day'},{h:'Planned',cls:'num'},{h:'Meals sold',cls:'num'},{h:'Unsold',cls:'num'},{h:'Note'}];
+  const rows = t.days.map(x => { const ok = canEditDate(x.date), L = x.log || {};
+    return {cells:[esc(fmtDate(x.date)), DOW[x.dow], x.planned,
+      `<input class="cin" type="number" min="0" inputmode="numeric" value="${x.sold !== null ? x.sold : ''}" placeholder="–" ${ok ? '' : 'disabled'} onchange="saveMealLog('${x.date}','sold',this.value)">`,
+      `<span id="c-un-${x.date}">${x.unsold !== null ? x.unsold : '–'}</span>`,
+      `<input class="cin wide" type="text" value="${escAttr(L.note || '')}" placeholder="Note" ${ok ? '' : 'disabled'} onchange="saveMealLog('${x.date}','note',this.value)">`]}; });
+  return `<div class="monthnav"><button class="btn btn-ghost sm" onclick="catMove(-1)">&#8592;</button><b style="min-width:150px; text-align:center; font-size:16px">${esc(monthLabel(m))}</b><button class="btn btn-ghost sm" onclick="catMove(1)">&#8594;</button><button class="btn btn-ghost sm" onclick="state.catMonth=todayStr().slice(0,7); render();">This month</button></div>
+    <div id="catKpi">${catKpiSite(m)}</div>${dtable(cols, rows, emptyBox('cal','No days',''))}
+    <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Enter how many meals were sold each day. You can fill in today and the last 7 days.</div>`;
+}
 function catMove(n){ state.catMonth = shiftMonth(state.catMonth || todayStr().slice(0,7), n); render(); }
 async function saveMealLog(date, field, val){
   if(state.readOnly) return;
+  if(isSite() && (!canEditDate(date) || (field !== 'sold' && field !== 'note'))) return;
   const id = 'ml-' + date, old = state.mealLogs.find(x => x.id === id) || {id, date, client: catCfg().client};
   const obj = {...old, updatedAt: new Date().toISOString()};
   obj[field] = field === 'note' ? String(val).trim() : (String(val).trim() === '' ? '' : Math.max(0, parseInt(val, 10) || 0));
@@ -2057,7 +2100,7 @@ function catRefresh(){
     if(u) u.textContent = x.unsold !== null ? x.unsold : '–';
     if(a) a.textContent = x.amount !== null ? inr0(x.amount) : '–';
   });
-  const k = document.getElementById('catKpi'); if(k) k.innerHTML = catKpiHTML(m);
+  const k = document.getElementById('catKpi'); if(k) k.innerHTML = state.role === 'meal' ? catKpiSite(m) : catKpiHTML(m);
 }
 async function saveCatCfg(){
   const g = id => document.getElementById(id), plan = {};
@@ -2170,13 +2213,13 @@ function cafeKpiHTML(d){
   const day = rows.reduce((a,r) => a + r.value, 0), bad = rows.filter(r => r.flags.some(f => f[1].startsWith('Check') || f[1].startsWith('Unusually'))).length, low = rows.filter(r => r.flags.some(f => f[1] === 'Low stock')).length;
   return `<div class="kpis">
     ${kpiBox('rupee', 'Sales this day', inr0(day), 'at selling price')}
-    ${kpiBox('chart', 'Sales this month', inr0(mo.sales), `margin ${inr0(mo.margin)}`)}
+    ${kpiBox('chart', 'Sales this month', inr0(mo.sales), state.role === 'cafe' ? '' : `margin ${inr0(mo.margin)}`)}
     ${kpiBox('alert', 'Low stock', low, 'items at or below minimum')}
     ${kpiBox('eye', 'Numbers to check', bad, 'look off')}
   </div>`;
 }
 function renderCafe(){
-  const d = state.cafeDate || todayStr(), ro = state.readOnly, dis = ro ? 'disabled' : '';
+  const d = state.cafeDate || todayStr(), site = state.role === 'cafe', ro = state.readOnly || !canEditDate(d), dis = ro ? 'disabled' : '';
   const rows = cafeRowsFor(d);
   const cols = [{h:'Item'},{h:'Opening',cls:'num'},{h:'Bought today',cls:'num'},{h:'Closing',cls:'num'},{h:'Sold',cls:'num'},{h:'Sales',cls:'num'},{h:'Status'}];
   const trs = rows.map(r => ({cells: [
@@ -2194,19 +2237,19 @@ function renderCafe(){
   return `
     <div class="monthnav">
       <button class="btn btn-ghost sm" onclick="cafeMove(-1)">&#8592;</button>
-      <input type="date" class="cin wide" style="width:170px; text-align:center" value="${d}" onchange="state.cafeDate=this.value||todayStr(); render();">
+      <input type="date" class="cin wide" style="width:170px; text-align:center" max="${todayStr()}" value="${d}" onchange="state.cafeDate=this.value||todayStr(); render();">
       <button class="btn btn-ghost sm" onclick="cafeMove(1)">&#8594;</button>
       <button class="btn btn-ghost sm" onclick="state.cafeDate=todayStr(); render();">Today</button>
     </div>
     <div id="cafeKpi">${cafeKpiHTML(d)}</div>
     ${dtable(cols, trs, emptyBox('box', 'No items yet', 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
     <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Sold = opening + bought today − closing. Opening is yesterday's closing.</div>
-    <div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${ro ? '' : `<button class="btn btn-tonal sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}New item</button>`}</div>
-    ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`;
+    ${site ? '' : `<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${ro ? '' : `<button class="btn btn-tonal sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}New item</button>`}</div>
+    ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`}`;
 }
 function cafeMove(n){ state.cafeDate = shiftDate(state.cafeDate || todayStr(), n); render(); }
 async function saveCafe(date, itemId, field, val){
-  if(state.readOnly) return;
+  if(state.readOnly || !canEditDate(date)) return;
   const id = 'cs-' + date, old = state.cafeStock.find(x => x.id === id) || {id, date, rows:{}};
   const rows = {...(old.rows || {})}, row = {...(rows[itemId] || {})};
   row[field] = String(val).trim() === '' ? '' : Math.max(0, Number(val) || 0);
@@ -2225,7 +2268,11 @@ function cafeRefresh(){
   const k = document.getElementById('cafeKpi'); if(k) k.innerHTML = cafeKpiHTML(d);
 }
 
+function isSite(){ return state.role === 'meal' || state.role === 'cafe'; }
+function canEditDate(d){ if(!isSite()) return true; const t = todayStr(); return d <= t && d >= shiftDate(t, -7); }
 function NAV(){
+  if(state.role === 'meal') return [{label:'', items:[['catering','Meals sold','cal']]}];
+  if(state.role === 'cafe') return [{label:'', items:[['cafe','Cafeteria stock','box']]}];
   const client = state.role === 'client';
   const g = [
     {label:'', items:[['overview','Dashboard','home']]},
@@ -2268,7 +2315,7 @@ function setTab(t){
   state.tab = t; state.filter = 'all'; state.q = ''; state.clientView = null; state.moreOpen = false; state._count = (t === 'overview');
   if(t === 'settings'){ state.dataMsg = null; state.importPending = null; }
   render();
-  if(t === 'access' && state.role === 'staff') loadAccessList();
+  if(t === 'access' && state.role === 'staff'){ loadAccessList(); loadSiteList(); }
   const m = document.getElementById('main');
   if(m){ m.scrollTop = 0; m.classList.add('anim'); setTimeout(() => m.classList.remove('anim'), 500); }
 }
@@ -2363,7 +2410,7 @@ function pageHead(chip){
     title = TITLES[state.tab];
     sub = pageSub();
     if(!ro && state.tab === 'overview') acts = `<button class="btn btn-ghost sm donly" onclick="quickNew('ticket')">${ic('tool')}Log ticket</button><button class="newbtn donly" onclick="quickNew('report')">${ic('plus')}New report</button>`;
-    else if(!ro && NEW_LABEL[state.tab]) acts = `<button class="newbtn donly" onclick="handleAdd()">${ic('plus')}${NEW_LABEL[state.tab]}</button>`;
+    else if(!ro && !isSite() && NEW_LABEL[state.tab]) acts = `<button class="newbtn donly" onclick="handleAdd()">${ic('plus')}${NEW_LABEL[state.tab]}</button>`;
   }
   return `<header class="pagehead">
     ${back || `<div class="mlogo"><img src="${CX_ICON_URI}" alt=""></div>`}
@@ -2372,6 +2419,7 @@ function pageHead(chip){
   </header>`;
 }
 function bottomNavHTML(){
+  if(isSite()) return NAV()[0].items.map(([id,label,icon]) => `<button class="active" onclick="setTab('${id}')">${ic(icon)}<span>${label}</span></button>`).join('') + `<button onclick="signOut()">${ic('logout')}<span>Sign out</span></button>`;
   const items = state.role === 'client'
     ? [['overview','Home','home'],['reports','Reports','file'],['assets','Assets','box'],['certificates','FE Certs','flame']]
     : [['overview','Home','home'],['tickets','Tickets','tool'],['reports','Reports','file'],['assets','Assets','box']];
@@ -2391,7 +2439,7 @@ function moreSheetHTML(){
     </div></div>`;
 }
 function fabHTML(){
-  if(state.readOnly) return '';
+  if(state.readOnly || isSite()) return '';
   const cid = currentClientId();
   if(cid) return `<button class="fab" onclick="handleAdd()" aria-label="New report">${ic('plus')}Report</button>`;
   if(state.tab === 'overview') return `<button class="fab" onclick="quickNew('report')" aria-label="New report">${ic('plus')}Report</button>`;
@@ -2443,8 +2491,8 @@ function renderTab(){
     case 'schedule': return renderSchedule();
     case 'assets': return renderAssets();
     case 'certificates': return renderCertificates();
-    case 'catering': return state.role === 'staff' ? renderCatering() : '';
-    case 'cafe': return state.role === 'staff' ? renderCafe() : '';
+    case 'catering': return state.role === 'staff' ? renderCatering() : state.role === 'meal' ? renderMealEntry() : '';
+    case 'cafe': return (state.role === 'staff' || state.role === 'cafe') ? renderCafe() : '';
     case 'access': return state.role === 'staff' ? renderAccess() : '';
     case 'settings': return state.role === 'staff' ? renderSettings() : '';
   }
@@ -2880,10 +2928,16 @@ function renderAccess(){
         <button class="btn btn-primary" onclick="accSave('client')" ${a.busy?'disabled':''}>Give client access</button>
         <button class="btn btn-ghost" onclick="accSave('staff')" ${a.busy?'disabled':''}>Make staff</button>
       </div>
+      <div class="data-sub" style="margin-top:14px">On-site logins (see one screen only, nothing else):</div>
+      <div class="data-row" style="margin-top:4px">
+        <button class="btn btn-tonal" onclick="accSite('meal')" ${a.busy?'disabled':''}>Qualitest meals-sold login</button>
+        <button class="btn btn-tonal" onclick="accSite('cafe')" ${a.busy?'disabled':''}>Cafeteria stock login</button>
+      </div>
     </div>
     <div>
       <div class="sec"><h2>${ic('users')}All logins</h2><span class="note">${a.loaded ? (a.list||[]).length + ' total' : 'Loading…'}</span></div>
       ${dtable(cols, rows, emptyBox('users', a.loaded ? 'No logins found' : 'Loading logins…', 'Logins created in Supabase will appear here.'))}
+      ${(a.site||[]).length ? `<div class="sec" style="margin-top:20px"><h2>${ic('users')}On-site logins</h2></div>${dtable([{h:'Login', cls:'main'},{h:'Can enter'},{h:'', cls:'act'}], a.site.map(r => ({cells:[`<div class="cm">${esc(r.email)}</div>`, r.role === 'meal' ? 'Meals sold (Qualitest)' : 'Cafeteria stock', `<button class="mini-btn" onclick="accSiteRemove(${escAttr(r.email)})">Remove access</button>`]})), '')}` : ''}
       <div class="s" style="margin-top:10px">Client logins only see their own company’s data for the ticked branches, read-only. This is enforced by the database.</div>
     </div>
   </div>`;
