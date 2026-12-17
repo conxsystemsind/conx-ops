@@ -64,6 +64,18 @@
   .sidesearch:hover{background:var(--fill-2);}
   .sidesearch .grow{flex:1;}
   .navgroup{margin-bottom:14px;}
+  .navsec{margin-bottom:6px;}
+  .navsec .navgroup{margin-bottom:8px;}
+  .navsec .navgroup .navlabel{padding-left:22px; font-size:11.5px;}
+  .navhead{width:100%; display:flex; align-items:center; gap:10px; background:none; border:none; padding:9px 12px; border-radius:10px; font-size:12.5px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--text,#1a1a1a); cursor:pointer; text-align:left;}
+  .navhead:hover{background:var(--fill-2,#eceef4);}
+  .navhead .nh-dot{width:9px; height:9px; border-radius:3px; flex-shrink:0;}
+  .navhead .nh-alert{min-width:18px; height:18px; padding:0 5px; border-radius:999px; background:#c0392b; color:#fff; font-size:11px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; letter-spacing:0;}
+  .navhead .nh-chev{margin-left:auto; transition:transform .2s; opacity:.55; display:flex; transform:rotate(90deg);}
+  .navhead .nh-chev svg.ic{width:15px; height:15px;}
+  .navsec.closed .nh-chev{transform:rotate(0deg);}
+  .navsec .nsbody{overflow:hidden; padding-top:4px;}
+  .navsec.closed .nsbody{display:none;}
   .navlabel{font-size:12px; font-weight:600; color:var(--muted); padding:0 12px 5px; letter-spacing:0;}
   .side .navbtn{width:100%; display:flex; align-items:center; gap:12px; border:none; background:none; color:#2E3340;
     height:40px; padding:0 12px; border-radius:var(--pill); font-size:14.5px; font-weight:500; text-align:left; transition:background .15s, color .15s;}
@@ -3382,6 +3394,38 @@ function NAV(){
   if(!client) g.push({label:'Administration', items:[['access','Users & Access','key'],['settings','Data & Settings','db']]});
   return g;
 }
+
+// ---------- Sidebar: one collapsible section per company ----------
+const NAV_SECTIONS = [
+  {key:'conx', title:'Conx Systems', color:'#3F51D8', labels:['Operations','Customers','My Account','Assets & Compliance']},
+  {key:'eco', title:'EcoSpace', color:'#1D8099', labels:['EcoSpace']},
+  {key:'cafe', title:'Cafeteria & Catering', color:'#C2611A', labels:['Catering & Cafe']},
+  {key:'admin', title:'Administration', color:'#6b7080', labels:['Administration']}
+];
+function navClosed(){ if(!state.navClosed){ let v = null; try{ v = JSON.parse(localStorage.getItem('conxNavClosed') || 'null'); }catch(e){} state.navClosed = v || {eco:true, cafe:true, admin:true}; } return state.navClosed; }
+function navToggle(k){ const c = navClosed(); c[k] = !c[k]; try{ localStorage.setItem('conxNavClosed', JSON.stringify(c)); }catch(e){} render(); }
+function navBtnHTML([id, label, icon]){
+  const n = tabCount(id), on = state.clientView ? id === 'clients' : state.tab === id;
+  return `<button class="navbtn ${on ? 'active' : ''}" onclick="setTab('${id}')">${ic(icon)}<span>${label}</span>${n !== '' ? `<span class="cnt ${navAlert(id) ? 'alert' : ''}">${n}</span>` : ''}</button>`;
+}
+function navGroupHTML(g){ return `<div class="navgroup">${g.label ? `<div class="navlabel">${g.label}</div>` : ''}${g.items.map(navBtnHTML).join('')}</div>`; }
+function sideNavHTML(){
+  const groups = NAV();
+  if(state.role !== 'staff') return groups.map(navGroupHTML).join('');
+  const closed = navClosed(), used = new Set();
+  let out = groups.filter(g => !g.label).map(g => { used.add(g); return navGroupHTML(g); }).join('');
+  for(const sec of NAV_SECTIONS){
+    const gs = groups.filter(g => sec.labels.includes(g.label)); if(!gs.length) continue;
+    gs.forEach(g => used.add(g));
+    const ids = gs.flatMap(g => g.items.map(i => i[0])), here = ids.includes(state.clientView ? 'clients' : state.tab);
+    const isClosed = closed[sec.key] && !here;
+    const alerts = ids.filter(id => navAlert(id)).reduce((a, id) => a + (Number(tabCount(id)) || 1), 0);
+    out += `<div class="navsec ${isClosed ? 'closed' : ''}"><button class="navhead" onclick="navToggle('${sec.key}')"><span class="nh-dot" style="background:${sec.color}"></span>${sec.title}${isClosed && alerts ? `<span class="nh-alert">${alerts}</span>` : ''}<span class="nh-chev">${ic('chev')}</span></button>
+      <div class="nsbody">${gs.length === 1 ? gs[0].items.map(navBtnHTML).join('') : gs.map(navGroupHTML).join('')}</div></div>`;
+  }
+  out += groups.filter(g => !used.has(g)).map(navGroupHTML).join('');
+  return out;
+}
 function navItems(){ return NAV().flatMap(g => g.items); }
 function tabsFor(){ return navItems(); }
 function groupOf(id){ const g = NAV().find(x => x.items.some(i => i[0] === id)); return g ? g.label : ''; }
@@ -3471,11 +3515,7 @@ function sidebarHTML(chip){
     <div class="brandrow"><div class="brandtile"><img src="${brandIcon()}" alt=""></div>
       <div class="grow"><div class="mark">${isEcoBrand() ? 'ECOSPACE' : 'CONX OPS'}</div><div class="brandsub">${isEcoBrand() ? 'Co-working | Virtual office' : state.role === 'client' ? 'Client portal' : 'Service Management'}</div></div></div>
     <button class="sidesearch" onclick="openSpot()">${ic('search')}<span class="grow">Search</span><kbd>${IS_MAC ? '⌘' : 'Ctrl'} K</kbd></button>
-    ${NAV().map(g => `<div class="navgroup">${g.label ? `<div class="navlabel">${g.label}</div>` : ''}${g.items.map(([id,label,icon]) => {
-      const n = tabCount(id);
-      const on = state.clientView ? id === 'clients' : state.tab === id;
-      return `<button class="navbtn ${on ? 'active' : ''}" onclick="setTab('${id}')">${ic(icon)}<span>${label}</span>${n !== '' ? `<span class="cnt ${navAlert(id) ? 'alert' : ''}">${n}</span>` : ''}</button>`;
-    }).join('')}</div>`).join('')}
+    ${sideNavHTML()}
     <div class="spacer"></div>
     <div class="userbox">
       <div class="userrow"><div class="uav">${esc(initials(state.role === 'client' ? state.clientName : (email || 'Conx')))}</div>
