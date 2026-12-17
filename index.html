@@ -2186,16 +2186,18 @@ function cafeRowsFor(date){
       if(r.date >= date) break;
       const x = r.rows && r.rows[it.id];
       if(!x || numOrNull(x.closing) === null) continue;
-      hist.push(last + (Number(x.purchased) || 0) - Number(x.closing));
+      if(numOrNull(x.opening) !== null) last = Number(x.opening);
+      hist.push(last - Number(x.closing));
       last = Number(x.closing);
     }
     const x = (cur && cur.rows && cur.rows[it.id]) || {};
-    const purchased = Number(x.purchased) || 0, closing = numOrNull(x.closing);
-    const sold = closing === null ? null : last + purchased - closing;
+    const closing = numOrNull(x.closing), purchased = 0;
+    if(numOrNull(x.opening) !== null) last = Number(x.opening);
+    const sold = closing === null ? null : last - closing;
     const price = Number(it.price) || 0, cost = Number(it.cost) || 0, min = Number(it.minStock) || 0;
     const recent = hist.slice(-7).filter(v => v >= 0), avg = recent.length ? recent.reduce((a,b) => a + b, 0) / recent.length : 0;
     const flags = [];
-    if(sold !== null && sold < 0) flags.push(['crit', 'Check: more left than was available']);
+    if(sold !== null && sold < 0) flags.push(['crit', 'Check: balance is higher than opening (new stock? change Opening)']);
     if(sold !== null && sold > 0 && avg >= 1 && sold > 3 * avg) flags.push(['warn', 'Unusually high sale']);
     if(closing !== null && closing <= min) flags.push(['crit', 'Low stock']);
     if(closing === null && date <= today) flags.push(['warn', 'Not entered']);
@@ -2225,11 +2227,10 @@ function cafeKpiHTML(d){
 function renderCafe(){
   const d = state.cafeDate || todayStr(), site = isSite(), ro = state.readOnly || !canEditDate(d), dis = ro ? 'disabled' : '';
   const rows = cafeRowsFor(d);
-  const cols = [{h:'Item'},{h:'Opening',cls:'num'},{h:'Bought today',cls:'num'},{h:'Closing',cls:'num'},{h:'Sold',cls:'num'},{h:'Sales',cls:'num'},{h:'Status'}];
+  const cols = [{h:'Item'},{h:'Opening',cls:'num'},{h:'Balance',cls:'num'},{h:'Sold',cls:'num'},{h:'Sales',cls:'num'},{h:'Status'}];
   const trs = rows.map(r => ({cells: [
     esc(r.name),
-    `<span id="cf-op-${r.id}">${r.opening}</span>`,
-    `<input class="cin" type="number" min="0" inputmode="numeric" value="${r.purchased || ''}" placeholder="0" ${dis} onchange="saveCafe('${d}','${r.id}','purchased',this.value)">`,
+    `<input class="cin" id="cf-op-${r.id}" type="number" min="0" inputmode="numeric" value="${r.opening}" ${dis} onchange="saveCafe('${d}','${r.id}','opening',this.value)">`,
     `<input class="cin" type="number" min="0" inputmode="numeric" value="${r.closing !== null ? r.closing : ''}" placeholder="–" ${dis} onchange="saveCafe('${d}','${r.id}','closing',this.value)">`,
     `<span id="cf-so-${r.id}">${r.sold !== null ? r.sold : '–'}</span>`,
     `<span id="cf-va-${r.id}">${r.sold !== null ? inr0(r.value) : '–'}</span>`,
@@ -2250,7 +2251,7 @@ function renderCafe(){
     </div>
     <div id="cafeKpi">${cafeKpiHTML(d)}</div>
     ${dtable(cols, trs, emptyBox('box', 'No items yet', isSite() ? 'Items have not been set up yet. Ask Conx Systems to add them.' : 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
-    <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Sold = opening + bought today − closing. Opening is yesterday's closing.</div>
+    <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Opening is yesterday's balance. Sold = opening − balance. If you add new stock, change the Opening number first.</div>
     ${`<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${canItems ? `<button class="btn btn-primary sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}Add new item</button>` : ''}</div>
     ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`}`;
 }
@@ -2267,7 +2268,7 @@ async function saveCafe(date, itemId, field, val){
 function cafeRefresh(){
   const d = state.cafeDate || todayStr(), set = (id, v) => { const e = document.getElementById(id); if(e) e.textContent = v; };
   cafeRowsFor(d).forEach(r => {
-    set('cf-op-' + r.id, r.opening);
+    { const o = document.getElementById('cf-op-' + r.id); if(o && o !== document.activeElement) o.value = r.opening; }
     set('cf-so-' + r.id, r.sold !== null ? r.sold : '–');
     set('cf-va-' + r.id, r.sold !== null ? inr0(r.value) : '–');
     const f = document.getElementById('cf-fl-' + r.id); if(f) f.innerHTML = cafeFlagHTML(r);
