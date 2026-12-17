@@ -604,8 +604,8 @@ let state = {
 
 // ---- Data layer: Supabase (Postgres + Realtime + Auth) ----
 const CORE_KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
-const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock', 'esMembers', 'esPasses', 'esAggregators', 'esInvoices', 'esPayments', 'esCfg'];
-const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses', esInvoice:'esInvoices', esPayment:'esPayments'};
+const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock', 'esMembers', 'esPasses', 'esAggregators', 'esInvoices', 'esPayments', 'esCfg', 'esVisitors', 'esBookings', 'esEnquiries', 'esIssues'];
+const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses', esInvoice:'esInvoices', esPayment:'esPayments', esAggregator:'esAggregators', esVisitor:'esVisitors', esBooking:'esBookings', esEnquiry:'esEnquiries', esIssue:'esIssues'};
 KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 let SB = null, SAMPLE = null, DOWNLOADS = null;
 const firstSeen = new Set();
@@ -896,7 +896,12 @@ const REQUIRED_FIELDS = {
   esMember: [['type','Type']],
   esPass: [['date','Date']],
   esInvoice: [['party','Billed to']],
-  esPayment: [['date','Date']]
+  esPayment: [['date','Date']],
+  esAggregator: [['name','Aggregator name']],
+  esVisitor: [['date','Date'], ['name','Visitor name']],
+  esBooking: [['member','Member'], ['date','Date'], ['start','Start time'], ['end','End time']],
+  esEnquiry: [['date','Date'], ['name','Name']],
+  esIssue: [['date','Date'], ['description','Issue']]
 };
 
 async function submitModal(e){
@@ -909,9 +914,39 @@ async function submitModal(e){
   const {type, isNew} = state.modal;
   if(type === 'contract'){ obj.systemTypes = fd.getAll('systemTypes'); obj.systemType = obj.systemTypes.join(', '); }
   if(type === 'certForm'){ obj.rows = gatherCylinders(form); }
-  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass' || type === 'esPayment') Object.assign(obj, {...state.modal.data, ...obj});
+  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass' || type === 'esPayment' || type === 'esVisitor' || type === 'esBooking' || type === 'esEnquiry' || type === 'esIssue') Object.assign(obj, {...state.modal.data, ...obj});
   if(type === 'esPass'){ obj.gst = Math.round((Number(obj.amount) || 0) * ES_GST) / 100; obj.total = esTotal(obj.amount); obj.amount = Number(obj.amount) || 0; }
   if(type === 'esMember' && obj.depositStatus !== 'refunded') delete obj.refundDate;
+  if(type === 'esMember') ES_ONB.forEach(([k]) => { obj['ob_' + k] = fd.get('ob_' + k) ? 'Yes' : ''; });
+  if(type === 'esAggregator'){
+    const old = state.esAggregators.find(x => x.id === state.modal.data.id) || {};
+    const contacts = [], rates = {}, clean = {};
+    for(let n = 1; n <= 30; n++){
+      if(obj['c' + n + 'n'] || obj['c' + n + 'p'] || obj['c' + n + 'e']) contacts.push({name: obj['c' + n + 'n'] || '', role: obj['c' + n + 'r'] || '', phone: obj['c' + n + 'p'] || '', phone2: obj['c' + n + 'q'] || '', email: obj['c' + n + 'e'] || ''});
+      const pu = obj['r' + n + 'p'], rv = Number(obj['r' + n + 'v']); if(pu && rv > 0) rates[pu] = rv;
+    }
+    Object.keys(obj).filter(k => !/^[cr]\d+[a-z]$/.test(k)).forEach(k => clean[k] = obj[k]);
+    if(isNew && esAggNames().some(n => n.toLowerCase() === (clean.name || '').toLowerCase())){ state.modal.data = {...state.modal.data, ...obj}; state.modal.error = 'That aggregator already exists. Open it from the list and press Edit details.'; render(); return; }
+    for(const k of Object.keys(obj)) delete obj[k];
+    Object.assign(obj, {...old, ...clean, contacts, rates});
+    delete obj._nc; delete obj._nr;
+    if(JSON.stringify(old.rates || {}) !== JSON.stringify(rates)) obj.rateSource = 'Prices edited on ' + todayStr();
+    if(!state.modal.data.id) state.modal.data.id = 'es-ag-' + esSlug(obj.name);
+  }
+  if(type === 'esBooking'){
+    const m = esMemberByName(obj.member); obj.memberId = m ? m.id : '';
+    const e = {...state.modal.data, ...obj}, hrs = esRoomHrs(e);
+    const bad = !hrs ? 'The end time must be after the start time.' : null, clash = bad ? null : (e.status !== 'Cancelled' ? esRoomClash({...e, id: state.modal.data.id}) : null);
+    if(bad || clash){ state.modal.data = e; state.modal.error = bad || `The room is already booked on ${fmtDate(clash.date)} from ${clash.start} to ${clash.end} by ${clash.member}.`; render(); return; }
+    obj.hours = hrs; obj.status = obj.status || 'Booked'; if(isNew){ obj.by = state.userEmail || ''; obj.at = new Date().toISOString(); }
+  }
+  if(type === 'esVisitor'){
+    if(obj.status === 'Checked in' && !obj.timeIn) obj.timeIn = nowHM();
+    if((obj.status === 'Checked out' || obj.status === 'Parcel collected') && !obj.timeOut) obj.timeOut = nowHM();
+    if(isNew){ obj.by = state.userEmail || ''; obj.at = new Date().toISOString(); }
+  }
+  if(type === 'esIssue' && obj.status === 'Resolved' && !obj.resolvedDate) obj.resolvedDate = todayStr();
+  if(type === 'esIssue' && obj.status !== 'Resolved') obj.resolvedDate = '';
   if(type === 'esPayment'){
     const inv = state.esInvoices.find(x => x.id === obj.invoiceId), amt = Number(obj.amount) || 0;
     if(!inv || amt <= 0 || amt > esBalance(inv) + 0.01){ state.modal.data = {...state.modal.data, ...obj}; state.modal.error = !inv ? 'Invoice not found.' : amt <= 0 ? 'Enter an amount above zero.' : 'That is more than the balance of ' + inr2(esBalance(inv)) + '.'; render(); return; }
@@ -920,7 +955,7 @@ async function submitModal(e){
   if(type === 'esInvoice'){
     const lines = [1,2,3].map(n => ({desc: obj['l' + n + 'd'], qty: obj['l' + n + 'q'], rate: obj['l' + n + 'r']})).filter(l => (l.desc || '').trim() && Number(l.rate) > 0);
     if(!lines.length){ state.modal.data = {...state.modal.data, ...obj}; state.modal.error = 'Add at least one line with a description and a rate.'; render(); return; }
-    const inv = esBuildInvoice({kind: state.modal.data.memberId ? 'member' : 'manual', party: obj.party, memberId: state.modal.data.memberId, gstin: obj.gstin, contact: obj.contact, date: obj.date || todayStr(), dueDate: obj.dueDate, note: obj.note, lines});
+    const inv = esBuildInvoice({kind: state.modal.data.aggregator ? 'aggregator' : state.modal.data.memberId ? 'member' : 'manual', aggregator: state.modal.data.aggregator, party: obj.party, memberId: state.modal.data.memberId, gstin: obj.gstin, contact: obj.contact, date: obj.date || todayStr(), dueDate: obj.dueDate, note: obj.note, lines});
     for(const k of Object.keys(obj)) delete obj[k];
     Object.assign(obj, inv);
   }
@@ -1902,7 +1937,8 @@ async function exportBackup(){
     contracts: state.contracts, clients: state.clients, tickets: state.tickets, reports: state.reports, assets: state.assets, notes: state.notes, certificates: state.certificates,
     mealCfg: state.mealCfg, mealLogs: state.mealLogs, cafeItems: state.cafeItems, cafeStock: state.cafeStock,
     esMembers: state.esMembers, esPasses: state.esPasses, esAggregators: state.esAggregators,
-    esInvoices: state.esInvoices, esPayments: state.esPayments, esCfg: state.esCfg
+    esInvoices: state.esInvoices, esPayments: state.esPayments, esCfg: state.esCfg,
+    esVisitors: state.esVisitors, esBookings: state.esBookings, esEnquiries: state.esEnquiries, esIssues: state.esIssues
   };
   const ok = await saveFile(`conx-ops-backup-${stamp()}.json`, JSON.stringify(payload, null, 2), 'application/json');
   if(ok){ state.dataMsg = {kind:'ok', text:'Backup saved. Keep a copy somewhere safe, such as iCloud Drive.'}; render(); }
@@ -1933,7 +1969,7 @@ function handleImportFile(e){
       if(!d || d.app !== 'conx-ops') throw new Error('notbackup');
       const pick = k => Array.isArray(d[k]) ? d[k] : [];
       state.importPending = {exportedAt: d.exportedAt, contracts: pick('contracts'), clients: pick('clients'), tickets: pick('tickets'), reports: pick('reports'), assets: pick('assets'), notes: pick('notes'), certificates: pick('certificates')};
-      ['mealCfg','mealLogs','cafeItems','cafeStock','esMembers','esPasses','esAggregators','esInvoices','esPayments','esCfg'].forEach(k => { if(Array.isArray(d[k])) state.importPending[k] = d[k]; });
+      ['mealCfg','mealLogs','cafeItems','cafeStock','esMembers','esPasses','esAggregators','esInvoices','esPayments','esCfg','esVisitors','esBookings','esEnquiries','esIssues'].forEach(k => { if(Array.isArray(d[k])) state.importPending[k] = d[k]; });
       state.dataMsg = null;
     }catch(err){
       state.importPending = null;
@@ -2459,7 +2495,7 @@ function esGstLive(){ const a = document.getElementById('esAmt'), t = document.g
 
 // ===================== EcoSpace invoices and payments =====================
 // Kinds: esInvoices, esPayments (never deleted: reversed with a note), esCfg (billing details).
-function esCfg(){ const c = state.esCfg.find(x => x.id === 'main'); return {id:'main', name:'EcoSpace', address:'', gstin:'', sac:'997212', prefix:'ES', bank:'', ...(c || {})}; }
+function esCfg(){ const c = state.esCfg.find(x => x.id === 'main'); return {id:'main', name:'EcoSpace', address:'', gstin:'', sac:'997212', prefix:'ES', bank:'', cabins:7, desks:6, roomFreeHrs:2, roomRate:500, ...(c || {})}; }
 function esFY(date){ const [y,m] = String(date).split('-').map(Number); const s = m >= 4 ? y : y - 1; return s + '-' + String((s + 1) % 100).padStart(2, '0'); }
 function esNextNo(date){
   const pre = `${esCfg().prefix}/${esFY(date)}/`; let max = 0;
@@ -2486,7 +2522,7 @@ function esBuildInvoice(o){
   const base = Math.round(lines.reduce((a, l) => a + l.amount, 0) * 100) / 100;
   const gst = Math.round(base * ES_GST) / 100;
   const date = o.date || todayStr();
-  return {id: 'es-inv-' + cid(), no: esNextNo(date), kind: o.kind || 'member', party: o.party || '', memberId: o.memberId || '', aggregator: o.aggregator || '', gstin: o.gstin || '', contact: o.contact || '',
+  return {id: 'es-inv-' + cid(), no: esNextNo(date), kind: o.kind || 'member', party: o.party || '', legalName: o.legalName || '', address: o.address || '', roomMonths: o.roomMonths || [], memberId: o.memberId || '', aggregator: o.aggregator || '', gstin: o.gstin || '', contact: o.contact || '',
     date, dueDate: o.dueDate || shiftDate(date, 7), period: o.period || '', lines, base, gstPct: ES_GST, gst, total: Math.round((base + gst) * 100) / 100, note: o.note || '',
     createdAt: new Date().toISOString(), createdBy: state.userEmail || ''};
 }
@@ -2522,15 +2558,17 @@ function esAggPlan(month){
   return {out, skipped};
 }
 function esBulkMember(){
-  const month = state.esMonth || todayStr().slice(0, 7), plan = esMonthlyPlan(month);
+  const month = state.esMonth || todayStr().slice(0, 7), plan = esMonthlyPlan(month), pend = esRoomPending(month);
+  const roomFor = x => pend.filter(o => o.memberId === x.m.id);
   if(!plan.length){ toast('Nothing to create. Every active cabin and desk already has an invoice for ' + monthLabel(month) + '.'); return; }
-  const base = plan.reduce((a, x) => a + x.amount, 0);
-  showConfirm({title:`Create ${plan.length} invoice${plan.length === 1 ? '' : 's'} for ${monthLabel(month)}?`, message:`One for each active cabin and desk, ${inr0(base)} before GST, ${inr0(esTotal(base))} with GST. You can cancel any invoice afterwards.`, confirmLabel:'Create invoices', danger:false,
+  const base = plan.reduce((a, x) => a + x.amount + roomFor(x).reduce((s2, o) => s2 + o.amount, 0), 0), nRoom = plan.filter(x => roomFor(x).length).length;
+  showConfirm({title:`Create ${plan.length} invoice${plan.length === 1 ? '' : 's'} for ${monthLabel(month)}?`, message:`One for each active cabin and desk, ${inr0(base)} before GST, ${inr0(esTotal(base))} with GST.${nRoom ? ' ' + nRoom + ' include extra conference room hours from earlier months.' : ''} You can cancel any invoice afterwards.`, confirmLabel:'Create invoices', danger:false,
     onConfirm: async () => {
       let n = 0;
       for(const x of plan){
-        try{ await esSaveInvoice({kind:'member', party: esName(x.m), memberId: x.m.id, gstin: x.m.gstin, contact: x.m.client, date: month + '-01', period: month,
-          lines:[{desc: `${ES_TYPES[x.m.type]}${x.m.space ? ' ' + x.m.space : ''}${(Number(x.m.seats) > 1) ? ' (' + x.m.seats + ' seats)' : ''}, ${monthLabel(month)}`, qty:1, rate:x.amount}]}); n++; }
+        const rm = roomFor(x);
+        try{ await esSaveInvoice({kind:'member', party: esName(x.m), memberId: x.m.id, gstin: x.m.gstin, contact: x.m.client, date: month + '-01', period: month, roomMonths: rm.map(o => o.month),
+          lines:[{desc: `${ES_TYPES[x.m.type]}${x.m.space ? ' ' + x.m.space : ''}${(Number(x.m.seats) > 1) ? ' (' + x.m.seats + ' seats)' : ''}, ${monthLabel(month)}`, qty:1, rate:x.amount}, ...esRoomLines(rm)]}); n++; }
         catch(e){ toast(writeError(e)); break; }
       }
       toast(n + ' invoice' + (n === 1 ? '' : 's') + ' created.'); render();
@@ -2544,7 +2582,8 @@ function esBulkAgg(){
     onConfirm: async () => {
       let n = 0;
       for(const g of out){
-        try{ await esSaveInvoice({kind:'aggregator', party: g.ag, aggregator: g.ag, date: month + '-' + '01', period: month, dueDate: shiftDate(month + '-01', 15),
+        const rec = esAggRec(g.ag), pc = esAggPrimary(rec);
+        try{ await esSaveInvoice({kind:'aggregator', party: g.ag, legalName: rec.legalName || '', address: esAggAddr(rec), gstin: rec.gstin || '', contact: pc ? pc.name : '', aggregator: g.ag, date: month + '-01', period: month, dueDate: shiftDate(month + '-01', Number(rec.terms) || 15),
           lines: g.list.map(x => ({desc: `${x.m.company || x.m.client}${x.m.purpose ? ' - ' + x.m.purpose : ''}${x.m.bookingId ? ' (' + x.m.bookingId + ')' : ''}`, qty:1, rate:x.rate}))}); n++; }
         catch(e){ toast(writeError(e)); break; }
       }
@@ -2608,6 +2647,8 @@ function renderEcoInvoices(){
       <div class="field"><label>Address</label><input id="ecAddr" value="${escAttr(cfg.address)}"></div>
       <div class="row2"><div class="field"><label>SAC code</label><input id="ecSac" value="${escAttr(cfg.sac)}"></div><div class="field"><label>Invoice prefix</label><input id="ecPre" value="${escAttr(cfg.prefix)}"></div></div>
       <div class="field"><label>Bank / UPI details</label><textarea id="ecBank" rows="2">${esc(cfg.bank)}</textarea></div>
+      <div class="row2"><div class="field"><label>Number of private cabins</label><input id="ecCabins" type="number" min="0" value="${esc(cfg.cabins)}"></div><div class="field"><label>Number of fixed desks</label><input id="ecDesks" type="number" min="0" value="${esc(cfg.desks)}"></div></div>
+      <div class="row2"><div class="field"><label>Free conference room hours per member per month</label><input id="ecFree" type="number" min="0" step="0.5" value="${esc(cfg.roomFreeHrs)}"></div><div class="field"><label>Conference room price per extra hour (₹, before GST)</label><input id="ecRate" type="number" min="0" value="${esc(cfg.roomRate)}"></div></div>
       <div style="display:flex; gap:8px"><button class="btn btn-primary sm" onclick="saveEsCfg()">Save</button><button class="btn btn-ghost sm" onclick="state.esCfgOpen=false; render();">Close</button></div>
       <div style="font-size:12.5px; color:var(--dim); margin-top:8px">Please confirm the SAC code with your accountant. Invoice numbers run ${esc(cfg.prefix)}/${esFY(todayStr())}/0001 and continue.</div>
     </div>` : ''}
@@ -2616,7 +2657,7 @@ function renderEcoInvoices(){
 }
 async function saveEsCfg(){
   const g = id => document.getElementById(id).value.trim();
-  try{ await upsert('esCfg', {...esCfg(), name: g('ecName') || 'EcoSpace', gstin: g('ecGstin'), address: g('ecAddr'), sac: g('ecSac'), prefix: (g('ecPre') || 'ES').replace(/[^A-Za-z0-9]/g, ''), bank: g('ecBank')}); state.esCfgOpen = false; toast('Saved.'); }catch(e){ toast(writeError(e)); }
+  try{ await upsert('esCfg', {...esCfg(), name: g('ecName') || 'EcoSpace', gstin: g('ecGstin'), address: g('ecAddr'), sac: g('ecSac'), prefix: (g('ecPre') || 'ES').replace(/[^A-Za-z0-9]/g, ''), bank: g('ecBank'), cabins: Number(g('ecCabins')) || 0, desks: Number(g('ecDesks')) || 0, roomFreeHrs: Number(g('ecFree')) || 0, roomRate: Number(g('ecRate')) || 0}); state.esCfgOpen = false; toast('Saved.'); }catch(e){ toast(writeError(e)); }
   render();
 }
 
@@ -2629,7 +2670,7 @@ function esInvoiceHTML(inv){
       <div style="font-size:10.5px; color:#444; line-height:1.5; max-width:380px">${esc(cfg.address)}</div>${cfg.gstin ? `<div style="font-size:11px; margin-top:3px"><b>GSTIN:</b> ${esc(cfg.gstin)}</div>` : ''}</div>
       <div style="text-align:right"><div style="font-size:20px; font-weight:700; letter-spacing:.5px">TAX INVOICE</div>${inv.status === 'Cancelled' ? '<div style="color:#b00020; font-weight:700">CANCELLED</div>' : ''}</div></div>
     <div style="display:flex; justify-content:space-between; font-size:12px; line-height:1.6; margin-bottom:16px">
-      <div><b>Bill to:</b> ${esc(inv.party)}${inv.contact && inv.contact !== inv.party ? '<br>Attn: ' + esc(inv.contact) : ''}${inv.gstin ? '<br><b>GSTIN:</b> ' + esc(inv.gstin) : ''}</div>
+      <div><b>Bill to:</b> ${esc(inv.legalName || inv.party)}${inv.address ? '<br>' + esc(inv.address) : ''}${inv.contact && inv.contact !== inv.party ? '<br>Attn: ' + esc(inv.contact) : ''}${inv.gstin ? '<br><b>GSTIN:</b> ' + esc(inv.gstin) : ''}</div>
       <div style="text-align:right">Invoice no: <b>${esc(inv.no)}</b><br>Date: <b>${esc(fmtDate(inv.date))}</b><br>Due: <b>${esc(fmtDate(inv.dueDate))}</b></div></div>
     <table style="width:100%; border-collapse:collapse; ${B}">
       <tr style="background:#eee"><td style="${B} ${P} font-weight:700">#</td><td style="${B} ${P} font-weight:700">Description</td><td style="${B} ${P} font-weight:700">SAC</td><td style="${B} ${P} font-weight:700; text-align:right">Qty</td><td style="${B} ${P} font-weight:700; text-align:right">Rate</td><td style="${B} ${P} font-weight:700; text-align:right">Amount</td></tr>
@@ -2698,6 +2739,350 @@ async function downloadEsInvoicePDF(){
   finally{ if(host) host.remove(); if(btn){ btn.disabled = false; btn.textContent = label; } }
 }
 
+// ===================== EcoSpace stage 3: aggregators, visitors, conference room, enquiries, issues, dashboard =====================
+// Kinds: esAggregators (extended), esVisitors, esBookings, esEnquiries, esIssues.
+const ES_AGG_ROLES = ['Owner / Director','Operations','Accounts / Finance','Sales / Partnerships','Customer support','Legal / Compliance','Onboarding / KYC'];
+const ES_VIS_TYPES = ['Guest / meeting','Bank verification','Courier / parcel','GST official','Auditor','Other official','Interview','Vendor / service','Other'];
+const ES_VIS_STATUS = ['Expected','Checked in','Checked out','No show','Parcel waiting','Parcel collected'];
+const ES_OFFICIAL = ['GST official','Auditor','Other official'];
+const ES_ENQ_STATUS = ['New','Contacted','Site visit','Proposal sent','Negotiation','Won','Lost'];
+const ES_ENQ_SOURCES = ['Walk-in','Phone','Website','Google','Referral','Aggregator','Social media','Other'];
+const ES_ENQ_INTEREST = ['Private cabin','Fixed desk','Virtual office','Day pass','Conference room'];
+const ES_ISSUE_CATS = ['Internet / Wi-Fi','Air conditioning','Power / electrical','Cleaning','Furniture','Printer / equipment','Access card / biometric','Parking','Noise','Billing query','Other'];
+const ES_ISSUE_STATUS = ['Open','In progress','Resolved'];
+const ES_ONB = [['agreement','Agreement signed'],['kyc','KYC documents received'],['deposit','Deposit received'],['invoice','First invoice sent'],['access','Access card / biometric given'],['wifi','Wi-Fi and printer set up'],['welcome','Welcome kit and house rules shared']];
+const esR2 = v => Math.round((Number(v) || 0) * 100) / 100;
+function esSlug(s){ return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '').slice(0, 40); }
+function esDigits(p){ return String(p || '').replace(/\D/g, ''); }
+function esWaLink(p, text){ let d = esDigits(p); if(d.length === 10) d = '91' + d; return d ? 'https://wa.me/' + d + (text ? '?text=' + encodeURIComponent(text) : '') : ''; }
+function nowHM(){ const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function esMemberByName(n){ return state.esMembers.find(m => esName(m) === n) || state.esMembers.find(m => m.client === n); }
+function esMemberList(id){ return `<datalist id="${id}">${[...new Set(state.esMembers.filter(m => m.status !== 'Cancelled' && m.status !== 'Ended').map(esName))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`; }
+function esLinkBtn(href, label){ return href ? `<a class="mini-btn" style="text-decoration:none; display:inline-block" href="${esc(href)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${label}</a>` : ''; }
+
+// ----- aggregators -----
+function esAggNames(){
+  const set = new Set();
+  state.esAggregators.forEach(a => { if(a.name && !/direct/i.test(a.name)) set.add(a.name); });
+  state.esMembers.forEach(m => { if(m.aggregator && !/direct/i.test(m.aggregator)) set.add(m.aggregator); });
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+function esAggRec(name){ return state.esAggregators.find(x => x.name === name) || {id: 'es-ag-' + esSlug(name), name, rates: {}, contacts: []}; }
+function esAggContacts(a){ return (a.contacts || []).filter(c => c && (c.name || c.phone || c.email)); }
+function esAggPrimary(a){ return esAggContacts(a)[0] || null; }
+function esAggAddr(a){ return [a.address, [a.city, a.state].filter(Boolean).join(', '), a.pincode].filter(Boolean).join(', '); }
+function esAggStats(name){
+  const ms = state.esMembers.filter(m => m.aggregator === name);
+  const act = ms.filter(m => { const k = esState(m).k; return k !== 'closed' && k !== 'expired'; });
+  const invs = state.esInvoices.filter(i => i.status !== 'Cancelled' && (i.aggregator === name || (i.kind !== 'member' && i.party === name)));
+  return {ms, total: ms.length, active: act.length, invs, billed: esR2(invs.reduce((a, i) => a + (Number(i.total) || 0), 0)), out: esR2(invs.reduce((a, i) => a + Math.max(0, esBalance(i)), 0))};
+}
+function esAggFlat(name){
+  const a = esAggRec(name), d = {...a};
+  const cs = esAggContacts(a); cs.forEach((c, i) => { const n = i + 1; d['c' + n + 'n'] = c.name; d['c' + n + 'r'] = c.role; d['c' + n + 'p'] = c.phone; d['c' + n + 'q'] = c.phone2; d['c' + n + 'e'] = c.email; });
+  Object.entries(a.rates || {}).forEach(([k, v], i) => { d['r' + (i + 1) + 'p'] = k; d['r' + (i + 1) + 'v'] = v; });
+  d._nc = cs.length; d._nr = Object.keys(a.rates || {}).length;
+  return d;
+}
+function esAggOpen(name){ state.esAggView = name; state.q = ''; render(); window.scrollTo && window.scrollTo(0, 0); }
+function esAggEdit(name){ openModal('esAggregator', esAggFlat(name), false); }
+function esAggNewInvoice(name){
+  const a = esAggRec(name), pc = esAggPrimary(a), t = todayStr();
+  state.modal = {type:'esInvoice', isNew:true, data:{party: name, aggregator: name, gstin: a.gstin || '', contact: pc ? pc.name : '', date: t, dueDate: shiftDate(t, Number(a.terms) || 15)}};
+  render();
+}
+function esAggListHTML(){
+  const q = (state.q || '').toLowerCase();
+  const names = esAggNames().filter(n => { const a = esAggRec(n), pc = esAggPrimary(a); return !q || [n, a.legalName, a.gstin, pc && pc.name, pc && pc.phone].some(x => String(x || '').toLowerCase().includes(q)); });
+  const cols = [{h:'Aggregator'},{h:'Main contact'},{h:'Bookings',cls:'num'},{h:'Rate card'},{h:'Outstanding',cls:'num'},{h:'Status'}];
+  const rows = names.map(n => {
+    const a = esAggRec(n), pc = esAggPrimary(a), st = esAggStats(n), rates = Object.values(a.rates || {}).map(Number).filter(Boolean);
+    return {click: `esAggOpen(${escAttr(n)})`, cells: [
+      `<div class="cm">${esc(n)}</div><div class="s">${esc(a.legalName || (a.gstin ? 'GSTIN ' + a.gstin : 'Details not added yet'))}</div>`,
+      pc ? `<div class="cm">${esc(pc.name || '–')}</div><div class="s">${esc([pc.role, pc.phone].filter(Boolean).join(' · '))}</div>` : '<span class="s">No contact added</span>',
+      `${st.active} <span class="s">of ${st.total}</span>`,
+      rates.length ? (Math.min(...rates) === Math.max(...rates) ? inr0(rates[0]) : inr0(Math.min(...rates)) + ' to ' + inr0(Math.max(...rates))) : '–',
+      st.out > 0.01 ? inr0(st.out) : '–',
+      `<span class="badge ${(a.status || 'Active') === 'Active' ? 'ok' : (a.status === 'On hold' ? 'warn' : '')}">${esc(a.status || 'Active')}</span>`]};
+  });
+  return dtable(cols, rows, emptyBox('globe', 'No aggregators yet', 'Add one with the New aggregator button.'), `${rows.length} aggregators`);
+}
+function renderEcoAgg(){
+  if(state.esAggView) return esAggDetailHTML(state.esAggView);
+  const names = esAggNames(), stats = names.map(esAggStats);
+  const noContact = names.filter(n => !esAggPrimary(esAggRec(n))).length;
+  return `<div class="kpis">
+      ${kpiBox('globe', 'Aggregators', names.length, 'partners sending bookings')}
+      ${kpiBox('users', 'Active bookings', stats.reduce((a, s) => a + s.active, 0), 'through aggregators')}
+      ${kpiBox('rupee', 'Outstanding', inr0(stats.reduce((a, s) => a + s.out, 0)), 'from aggregators')}
+      ${kpiBox('alert', 'Contacts missing', noContact, 'aggregators with no contact person')}
+    </div>
+    ${listToolbar(null)}<div id="listArea">${esAggListHTML()}</div>`;
+}
+function esAggDetailHTML(name){
+  const a = esAggRec(name), st = esAggStats(name), cs = esAggContacts(a), pad = 'padding:18px; margin-bottom:16px';
+  const lab = (l, v) => `<div><div style="font-size:12px; color:var(--dim)">${l}</div><div style="font-weight:500; overflow-wrap:anywhere">${v ? esc(v) : '–'}</div></div>`;
+  const grid = 'display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px';
+  const rates = Object.entries(a.rates || {});
+  const act = (k) => k;
+  return `
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:16px">
+      <button class="btn btn-ghost sm" onclick="state.esAggView=null; render();">${ic('back')}All aggregators</button>
+      <div class="grow"></div>
+      ${state.readOnly ? '' : `<button class="btn btn-tonal sm" onclick="esAggNewInvoice(${escAttr(name)})">New invoice</button><button class="btn btn-primary sm" onclick="esAggEdit(${escAttr(name)})">Edit details</button>`}
+    </div>
+    <div style="font-size:26px; font-weight:700; margin-bottom:4px">${esc(name)}</div>
+    <div class="s" style="margin-bottom:16px">${esc(a.legalName || '')} ${a.status && a.status !== 'Active' ? `<span class="badge warn">${esc(a.status)}</span>` : ''}</div>
+    <div class="kpis">
+      ${kpiBox('users', 'Active bookings', st.active, `of ${st.total} in total`)}
+      ${kpiBox('file', 'Billed so far', inr0(st.billed), 'with GST')}
+      ${kpiBox('rupee', 'Outstanding', inr0(st.out), st.invs.filter(i => esBalance(i) > 0.01).length + ' invoices')}
+      ${kpiBox('cal', 'Payment terms', (Number(a.terms) || 15) + ' days', a.settlement || 'per invoice')}
+    </div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:12px">Company details</div><div style="${grid}">
+      ${lab('Registered name', a.legalName)}${lab('GSTIN', a.gstin)}${lab('PAN', a.pan)}${lab('Address', esAggAddr(a))}
+      ${lab('Main phone', a.phone)}${lab('General email', a.email)}${lab('Website', a.website)}${lab('Onboarded', a.onboarded ? fmtDate(a.onboarded) : '')}
+    </div></div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:12px">Contact people</div>
+      ${cs.length ? cs.map((c, i) => `<div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; padding:10px 0; ${i ? 'border-top:1px solid var(--line)' : ''}">
+        <div style="flex:1; min-width:200px"><div class="cm">${esc(c.name || '–')}${i === 0 ? ' <span class="badge ok">Main</span>' : ''}</div><div class="s">${esc(c.role || 'Role not set')}</div></div>
+        <div style="flex:1; min-width:200px; font-size:14px">${c.phone ? esc(c.phone) : '–'}${c.phone2 ? '<br><span class="s">Alt: ' + esc(c.phone2) + '</span>' : ''}<div class="s">${esc(c.email || '')}</div></div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap">${esLinkBtn(c.phone ? 'tel:' + esDigits(c.phone) : '', 'Call')}${esLinkBtn(esWaLink(c.phone2 || c.phone), 'WhatsApp')}${esLinkBtn(c.email ? 'mailto:' + c.email : '', 'Email')}</div></div>`).join('') : '<div class="s">No contact people yet. Press Edit details to add the owner, operations, accounts and sales contacts.</div>'}
+    </div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:4px">Rate card</div><div class="s" style="margin-bottom:10px">What EcoSpace charges this aggregator per booking, before GST.${a.rateSource ? ' ' + esc(a.rateSource) + '.' : ''}</div>
+      ${rates.length ? `<table class="dtable"><thead><tr><th>Service</th><th class="num">Price</th><th class="num">With ${ES_GST}% GST</th></tr></thead><tbody>${rates.map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${inr0(v)}</td><td class="num">${inr0(esTotal(v))}</td></tr>`).join('')}</tbody></table>` : '<div class="s">No prices yet.</div>'}
+    </div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:12px">Agreement, payment terms and bank</div><div style="${grid}">
+      ${lab('Agreement', [a.agreementRef, a.agreementStart ? fmtDate(a.agreementStart) : '', a.agreementEnd ? 'to ' + fmtDate(a.agreementEnd) : ''].filter(Boolean).join(' · '))}
+      ${lab('Payment terms', (Number(a.terms) || 15) + ' days')}${lab('Settlement', a.settlement)}${lab('Revenue share / commission', a.commission ? a.commission + '%' : '')}
+      ${lab('TDS deducted by aggregator', a.tds ? a.tds + '%' : '')}${lab('Yearly price increase', a.escalation ? a.escalation + '%' : '')}${lab('KYC', a.kyc)}
+      ${lab('Bank', [a.bankName, a.accountName].filter(Boolean).join(' · '))}${lab('Account no.', a.accountNo)}${lab('IFSC', a.ifsc)}${lab('UPI', a.upi)}
+    </div>${a.notes ? `<div style="margin-top:12px; font-size:14px; white-space:pre-line">${esc(a.notes)}</div>` : ''}</div>
+    <div style="font-weight:600; margin:18px 0 8px">Bookings (${st.total})</div>
+    ${dtable([{h:'Company'},{h:'Service'},{h:'Price',cls:'num'},{h:'Booking ID'},{h:'Plan ends'},{h:'Status'}], st.ms.sort(esMemberSort).map(m => ({click: `openModal('esMember', ${escAttr(m)}, false)`, cells: [`<div class="cm">${esc(esName(m))}</div><div class="s">${esc(m.company && m.client ? m.client : '')}</div>`, esc(m.purpose || '–'), m.rent ? inr0(m.rent) : '–', esc(m.bookingId || '–'), esc(m.end ? fmtDate(m.end) : '–'), esStateBadge(m)]})), emptyBox('users', 'No bookings yet', 'Bookings from this aggregator appear here.'))}
+    <div style="font-weight:600; margin:18px 0 8px">Invoices (${st.invs.length})</div>
+    ${dtable([{h:'Invoice'},{h:'Date'},{h:'Total',cls:'num'},{h:'Balance',cls:'num'},{h:'Status'}], st.invs.sort((x, y) => String(y.date).localeCompare(String(x.date))).map(i => ({click: `state.esInvView='${i.id}'; render();`, cells: [esc(i.no), esc(fmtDate(i.date)), inr0(i.total), esBalance(i) > 0.01 ? inr0(esBalance(i)) : '–', esInvBadge(i)]})), emptyBox('file', 'No invoices yet', 'Use Aggregator invoices on the Invoices screen, or New invoice above.'))}`;
+}
+
+// ----- visitors and parcels -----
+function esVisBadge(v){ const s = v.status || ''; return `<span class="badge ${s === 'Checked in' ? 'ok' : (s === 'Expected' || s === 'Parcel waiting') ? 'warn' : s === 'No show' ? 'crit' : ''}">${esc(s || '–')}</span>`; }
+async function esVisAct(id, act){
+  const v = state.esVisitors.find(x => x.id === id); if(!v) return;
+  const o = {...v};
+  if(act === 'in'){ o.status = 'Checked in'; o.timeIn = nowHM(); if(o.date !== todayStr()) o.date = todayStr(); o.inBy = state.userEmail || ''; }
+  if(act === 'out'){ o.status = 'Checked out'; o.timeOut = nowHM(); }
+  if(act === 'collected'){ o.status = 'Parcel collected'; o.collectedAt = new Date().toISOString(); o.timeOut = nowHM(); }
+  try{ await upsert('esVisitors', o); render(); }catch(e){ toast(writeError(e)); }
+}
+function esVisNotify(id){
+  const v = state.esVisitors.find(x => x.id === id); if(!v) return;
+  const m = esMemberByName(v.member);
+  const parcel = v.type === 'Courier / parcel';
+  const text = parcel ? `Hello, a parcel${v.org ? ' from ' + v.org : ''} has arrived for you at the EcoSpace front desk. Please collect it.` : `Hello, ${v.name}${v.org ? ' from ' + v.org : ''} (${v.type}) has arrived at the EcoSpace front desk to meet you.`;
+  const wa = m && esWaLink(m.phone, text);
+  if(wa){ window.open(wa, '_blank'); return; }
+  if(m && m.email){ window.open('mailto:' + m.email + '?subject=' + encodeURIComponent('Visitor at EcoSpace front desk') + '&body=' + encodeURIComponent(text), '_blank'); return; }
+  toast('No phone number or email saved for this member.');
+}
+function esVisList(){
+  const q = (state.q || '').toLowerCase(), f = state.filter || 'all', t = todayStr();
+  return state.esVisitors.filter(v => {
+    if(f === 'today' && v.date !== t) return false;
+    if(f === 'inside' && v.status !== 'Checked in') return false;
+    if(f === 'expected' && v.status !== 'Expected') return false;
+    if(f === 'parcels' && v.type !== 'Courier / parcel') return false;
+    if(f === 'officials' && !ES_OFFICIAL.includes(v.type)) return false;
+    return !q || [v.name, v.org, v.member, v.type, v.awb, v.dept, v.officerRole, v.refNo].some(x => String(x || '').toLowerCase().includes(q));
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.timeIn || '').localeCompare(String(a.timeIn || '')));
+}
+function esVisitorsHTML(){
+  const list = esVisList().slice(0, 300), ro = state.readOnly;
+  const cols = [{h:'When'},{h:'Visitor'},{h:'Visiting'},{h:'Status'},{h:''}];
+  const rows = list.map(v => {
+    const live = v.status === 'Expected' || v.status === 'Checked in' || v.status === 'Parcel waiting';
+    const btns = ro ? '' : [
+      v.status === 'Expected' ? `<button class="mini-btn" onclick="${stop} esVisAct('${v.id}','in')">Check in</button>` : '',
+      v.status === 'Checked in' ? `<button class="mini-btn" onclick="${stop} esVisAct('${v.id}','out')">Check out</button>` : '',
+      v.status === 'Parcel waiting' ? `<button class="mini-btn" onclick="${stop} esVisAct('${v.id}','collected')">Collected</button>` : '',
+      live && v.member ? `<button class="mini-btn" onclick="${stop} esVisNotify('${v.id}')">Tell member</button>` : ''].join(' ');
+    const extra = ES_OFFICIAL.includes(v.type) ? [v.officerRole, v.dept, v.refNo ? 'Ref ' + v.refNo : ''].filter(Boolean).join(' · ') : v.type === 'Courier / parcel' ? [v.courier, v.awb, v.parcels ? v.parcels + ' parcel(s)' : ''].filter(Boolean).join(' · ') : '';
+    return {click: `openModal('esVisitor', ${escAttr(v)}, false)`, cells: [
+      `<div class="cm">${esc(v.date ? fmtDate(v.date) : '–')}</div><div class="s">${esc([v.timeIn, v.timeOut].filter(Boolean).join(' to '))}</div>`,
+      `<div class="cm">${esc(v.name || '–')}</div><div class="s">${esc([v.type, v.org].filter(Boolean).join(' · '))}${extra ? '<br>' + esc(extra) : ''}</div>`,
+      esc(v.member || '–'), esVisBadge(v), btns]};
+  });
+  return dtable(cols, rows, emptyBox('door', 'No visitors here', 'Log a visitor, courier or official with the Log visitor button.'), `${list.length} shown`);
+}
+function renderEcoVisitors(){
+  const t = todayStr(), all = state.esVisitors, today = all.filter(v => v.date === t);
+  const filters = [['all','All',all.length],['today','Today',today.length],['inside','Inside now',all.filter(v => v.status === 'Checked in').length],['expected','Expected',all.filter(v => v.status === 'Expected').length],['parcels','Parcels',all.filter(v => v.type === 'Courier / parcel').length],['officials','Officials',all.filter(v => ES_OFFICIAL.includes(v.type)).length]];
+  return `<div class="kpis">
+      ${kpiBox('door', 'Visitors today', today.length, 'logged')}
+      ${kpiBox('users', 'Inside now', all.filter(v => v.status === 'Checked in').length, 'checked in, not out')}
+      ${kpiBox('cal', 'Expected', all.filter(v => v.status === 'Expected').length, 'pre-registered')}
+      ${kpiBox('box', 'Parcels waiting', all.filter(v => v.status === 'Parcel waiting').length, 'to be collected')}
+    </div>${listToolbar(filters)}<div id="listArea">${esVisitorsHTML()}</div>`;
+}
+
+// ----- conference room -----
+function esHM(t){ const m = String(t || '').match(/^(\d{1,2}):(\d{2})/); return m ? (+m[1]) * 60 + (+m[2]) : null; }
+function esRoomHrs(b){ const s = esHM(b.start), e = esHM(b.end); return (s == null || e == null || e <= s) ? 0 : esR2((e - s) / 60); }
+function esRoomClash(b){ const s = esHM(b.start), e = esHM(b.end); return state.esBookings.find(x => x.id !== b.id && x.status !== 'Cancelled' && x.date === b.date && esHM(x.start) < e && esHM(x.end) > s); }
+function esRoomBilled(o, month){ return state.esInvoices.some(i => i.status !== 'Cancelled' && (i.roomMonths || []).includes(month) && ((o.memberId && i.memberId === o.memberId) || i.party === o.name)); }
+function esRoomUsage(month){
+  const cfg = esCfg(), free = Number(cfg.roomFreeHrs) || 0, rate = Number(cfg.roomRate) || 0, out = {};
+  state.esBookings.filter(b => b.status !== 'Cancelled' && (b.date || '').startsWith(month)).forEach(b => {
+    const key = b.memberId || ('n:' + b.member), o = out[key] = out[key] || {key, name: b.member, memberId: b.memberId || '', hrs: 0, count: 0};
+    o.hrs = esR2(o.hrs + esRoomHrs(b)); o.count++;
+  });
+  Object.values(out).forEach(o => { o.free = Math.min(free, o.hrs); o.billable = esR2(Math.max(0, o.hrs - free)); o.rate = rate; o.amount = esR2(o.billable * rate); o.billed = esRoomBilled(o, month); });
+  return out;
+}
+function esRoomPending(beforeMonth){
+  const months = [...new Set(state.esBookings.map(b => (b.date || '').slice(0, 7)).filter(Boolean))].sort(), res = [];
+  months.forEach(mo => { if(beforeMonth && mo >= beforeMonth) return; Object.values(esRoomUsage(mo)).forEach(o => { if(o.billable > 0 && !o.billed) res.push({...o, month: mo}); }); });
+  return res;
+}
+function esRoomLines(list){ return list.map(o => ({desc: `Conference room ${monthLabel(o.month)}: ${o.billable} h beyond the ${esCfg().roomFreeHrs} free hours`, qty: o.billable, rate: o.rate})); }
+function esBulkRoom(){
+  const month = state.esRoomMonth || todayStr().slice(0, 7), list = Object.values(esRoomUsage(month)).filter(o => o.billable > 0 && !o.billed).map(o => ({...o, month}));
+  if(!list.length){ toast('No unbilled conference room hours for ' + monthLabel(month) + '.'); return; }
+  const base = list.reduce((a, o) => a + o.amount, 0);
+  showConfirm({title: `Bill conference room hours for ${monthLabel(month)}?`, message: `${list.length} member${list.length === 1 ? '' : 's'}, ${inr0(base)} before GST. The invoices are created now. Members with a monthly invoice still to come can instead have it added there, so create these only if you want to bill them separately.`, confirmLabel: 'Create invoices', danger: false,
+    onConfirm: async () => {
+      let n = 0;
+      for(const o of list){
+        const m = state.esMembers.find(x => x.id === o.memberId) || esMemberByName(o.name);
+        try{ await esSaveInvoice({kind:'member', party: o.name, memberId: m ? m.id : '', gstin: m ? m.gstin : '', contact: m ? m.client : '', date: todayStr(), roomMonths: [month], lines: esRoomLines([o])}); n++; }
+        catch(e){ toast(writeError(e)); break; }
+      }
+      toast(n + ' invoice' + (n === 1 ? '' : 's') + ' created.'); render();
+    }});
+}
+function esBookingsHTML(){
+  const month = state.esRoomMonth || todayStr().slice(0, 7), q = (state.q || '').toLowerCase();
+  const list = state.esBookings.filter(b => (b.date || '').startsWith(month) && (!q || [b.member, b.purpose].some(x => String(x || '').toLowerCase().includes(q)))).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.start).localeCompare(String(b.start)));
+  const rows = list.map(b => ({click: `openModal('esBooking', ${escAttr(b)}, false)`, cells: [`<div class="cm">${esc(fmtDate(b.date))}</div><div class="s">${esc(b.start || '')} to ${esc(b.end || '')}</div>`, esc(b.member || '–'), esRoomHrs(b) + ' h', esc(b.purpose || '–'), `<span class="badge ${b.status === 'Cancelled' ? '' : 'ok'}">${esc(b.status || 'Booked')}</span>`]}));
+  return dtable([{h:'When'},{h:'Member'},{h:'Hours',cls:'num'},{h:'Purpose'},{h:'Status'}], rows, emptyBox('day', 'No bookings this month', 'Add one with the New booking button.'), `${list.length} bookings`);
+}
+function renderEcoRoom(){
+  const month = state.esRoomMonth || todayStr().slice(0, 7), cfg = esCfg(), use = Object.values(esRoomUsage(month)).sort((a, b) => b.hrs - a.hrs);
+  const hrs = esR2(use.reduce((a, o) => a + o.hrs, 0)), bill = esR2(use.reduce((a, o) => a + o.billable, 0)), due = esR2(use.filter(o => !o.billed).reduce((a, o) => a + o.amount, 0));
+  return `<div class="kpis">
+      ${kpiBox('day', 'Bookings', state.esBookings.filter(b => b.status !== 'Cancelled' && (b.date || '').startsWith(month)).length, monthLabel(month))}
+      ${kpiBox('cal', 'Hours booked', hrs, `${cfg.roomFreeHrs} free per member each month`)}
+      ${kpiBox('alert', 'Chargeable hours', bill, `at ${inr0(cfg.roomRate)} an hour`)}
+      ${kpiBox('rupee', 'To bill', inr0(due), 'before GST, not yet invoiced')}
+    </div>
+    <div class="monthnav">
+      <button class="btn btn-ghost sm" onclick="state.esRoomMonth=shiftMonth(state.esRoomMonth||todayStr().slice(0,7),-1); render();">&#8592;</button>
+      <b style="min-width:150px; text-align:center">${esc(monthLabel(month))}</b>
+      <button class="btn btn-ghost sm" onclick="state.esRoomMonth=shiftMonth(state.esRoomMonth||todayStr().slice(0,7),1); render();">&#8594;</button>
+      <div class="grow"></div>
+      ${state.readOnly ? '' : `<button class="btn btn-tonal sm" onclick="esBulkRoom()">Bill chargeable hours</button>`}
+    </div>
+    ${use.length ? `<div class="tcard" style="padding:14px 18px; margin-bottom:16px"><div style="font-weight:600; margin-bottom:8px">Hours by member</div><table class="dtable"><thead><tr><th>Member</th><th class="num">Hours</th><th class="num">Free</th><th class="num">Chargeable</th><th class="num">Amount</th><th>Billing</th></tr></thead><tbody>${use.map(o => `<tr><td>${esc(o.name)}</td><td class="num">${o.hrs}</td><td class="num">${o.free}</td><td class="num">${o.billable}</td><td class="num">${o.amount ? inr0(o.amount) : '–'}</td><td>${o.amount ? (o.billed ? '<span class="badge ok">Invoiced</span>' : '<span class="badge warn">To bill</span>') : '–'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${listToolbar(null)}<div id="listArea">${esBookingsHTML()}</div>`;
+}
+
+// ----- enquiries -----
+function esEnqBadge(e){ const s = e.status || 'New'; return `<span class="badge ${s === 'Won' ? 'ok' : s === 'Lost' ? '' : 'warn'}">${esc(s)}</span>`; }
+function esEnqOpen(e){ return e.status !== 'Won' && e.status !== 'Lost'; }
+async function esEnqConvert(id){
+  const e = state.esEnquiries.find(x => x.id === id); if(!e) return;
+  const map = {'Private cabin':'cabin','Fixed desk':'desk','Virtual office':'virtual','Day pass':'daypass'};
+  try{ await upsert('esEnquiries', {...e, status:'Won', convertedAt: new Date().toISOString()}); }catch(err){ toast(writeError(err)); return; }
+  openModal('esMember', {type: map[e.interest] || 'virtual', status:'Active', client: e.name, company: e.company, phone: e.phone, email: e.email, seats: e.seats || 1, note: 'From enquiry dated ' + (e.date || '')}, true);
+}
+function esEnquiriesHTML(){
+  const q = (state.q || '').toLowerCase(), f = state.filter || 'all', t = todayStr();
+  const list = state.esEnquiries.filter(e => {
+    if(f === 'open' && !esEnqOpen(e)) return false;
+    if(f === 'followup' && !(esEnqOpen(e) && e.followUp && e.followUp <= t)) return false;
+    if(['Won','Lost'].includes(f) && e.status !== f) return false;
+    return !q || [e.name, e.company, e.phone, e.interest, e.source].some(x => String(x || '').toLowerCase().includes(q));
+  }).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const rows = list.slice(0, 300).map(e => {
+    const late = esEnqOpen(e) && e.followUp && e.followUp <= t;
+    return {click: `openModal('esEnquiry', ${escAttr(e)}, false)`, cells: [esc(fmtDate(e.date)), `<div class="cm">${esc(e.name || '–')}</div><div class="s">${esc([e.company, e.phone].filter(Boolean).join(' · '))}</div>`, esc(e.interest || '–') + (e.budget ? `<div class="s">Budget ${inr0(e.budget)}</div>` : ''), esc(e.source || '–'),
+      e.followUp ? `<span class="${late ? 'badge crit' : ''}">${esc(fmtDate(e.followUp))}</span>` : '–', esEnqBadge(e),
+      state.readOnly || e.status === 'Won' || e.status === 'Lost' ? '' : `<button class="mini-btn" onclick="${stop} esEnqConvert('${e.id}')">Convert to member</button>`]};
+  });
+  return dtable([{h:'Date'},{h:'Enquirer'},{h:'Interested in'},{h:'Source'},{h:'Follow-up'},{h:'Status'},{h:''}], rows, emptyBox('spark', 'No enquiries yet', 'Add every walk-in, call and web enquiry with the New enquiry button.'), `${list.length} shown`);
+}
+function renderEcoEnq(){
+  const t = todayStr(), all = state.esEnquiries, open = all.filter(esEnqOpen), mon = t.slice(0, 7);
+  const won = all.filter(e => e.status === 'Won'), lost = all.filter(e => e.status === 'Lost');
+  const filters = [['all','All',all.length],['open','Open',open.length],['followup','Follow-up due',open.filter(e => e.followUp && e.followUp <= t).length],['Won','Won',won.length],['Lost','Lost',lost.length]];
+  return `<div class="kpis">
+      ${kpiBox('spark', 'Open enquiries', open.length, 'still in progress')}
+      ${kpiBox('alert', 'Follow-ups due', open.filter(e => e.followUp && e.followUp <= t).length, 'today or overdue')}
+      ${kpiBox('users', 'Won this month', won.filter(e => (e.convertedAt || e.date || '').startsWith(mon)).length, monthLabel(mon))}
+      ${kpiBox('chart', 'Conversion', (won.length + lost.length) ? Math.round(won.length * 100 / (won.length + lost.length)) + '%' : '–', 'won of closed')}
+    </div>${listToolbar(filters)}<div id="listArea">${esEnquiriesHTML()}</div>`;
+}
+
+// ----- member issues -----
+function esIssuesHTML(){
+  const q = (state.q || '').toLowerCase(), f = state.filter || 'all', t = todayStr();
+  const list = state.esIssues.filter(i => (f === 'all' || (f === 'urgent' ? (i.priority === 'Urgent' && i.status !== 'Resolved') : i.status === f)) && (!q || [i.member, i.category, i.description, i.assignedTo].some(x => String(x || '').toLowerCase().includes(q))))
+    .sort((a, b) => ((a.status === 'Resolved') - (b.status === 'Resolved')) || String(b.date || '').localeCompare(String(a.date || '')));
+  const rows = list.slice(0, 300).map(i => {
+    const age = i.status !== 'Resolved' && i.date ? -esDays(i.date) : null;
+    return {click: `openModal('esIssue', ${escAttr(i)}, false)`, cells: [esc(fmtDate(i.date)) + (age != null && age > 0 ? `<div class="s">${age} d open</div>` : ''), `<div class="cm">${esc(i.member || '–')}</div><div class="s">${esc(i.category || '')}</div>`, esc((i.description || '').slice(0, 90)),
+      `<span class="badge ${i.priority === 'Urgent' ? 'crit' : i.priority === 'High' ? 'warn' : ''}">${esc(i.priority || 'Normal')}</span>`, `<span class="badge ${i.status === 'Resolved' ? 'ok' : 'warn'}">${esc(i.status || 'Open')}</span>`, esc(i.assignedTo || '–')]};
+  });
+  return dtable([{h:'Raised'},{h:'Member'},{h:'Issue'},{h:'Priority'},{h:'Status'},{h:'Assigned'}], rows, emptyBox('tool', 'No issues', 'Log a member complaint or request with the New issue button.'), `${list.length} shown`);
+}
+function renderEcoIssues(){
+  const all = state.esIssues, open = all.filter(i => i.status !== 'Resolved'), mon = todayStr().slice(0, 7);
+  const filters = [['all','All',all.length],['Open','Open',all.filter(i => i.status === 'Open').length],['In progress','In progress',all.filter(i => i.status === 'In progress').length],['Resolved','Resolved',all.filter(i => i.status === 'Resolved').length],['urgent','Urgent',open.filter(i => i.priority === 'Urgent').length]];
+  return `<div class="kpis">
+      ${kpiBox('tool', 'Open issues', open.length, 'not resolved yet')}
+      ${kpiBox('alert', 'Urgent', open.filter(i => i.priority === 'Urgent').length, 'need action now')}
+      ${kpiBox('cal', 'Raised this month', all.filter(i => (i.date || '').startsWith(mon)).length, monthLabel(mon))}
+      ${kpiBox('users', 'Resolved this month', all.filter(i => (i.resolvedDate || '').startsWith(mon)).length, monthLabel(mon))}
+    </div>${listToolbar(filters)}<div id="listArea">${esIssuesHTML()}</div>`;
+}
+
+// ----- dashboard -----
+function renderEcoDash(){
+  const cfg = esCfg(), t = todayStr(), mon = t.slice(0, 7);
+  const live = state.esMembers.filter(m => { const k = esState(m).k; return k !== 'closed' && k !== 'expired'; });
+  const cabins = live.filter(m => m.type === 'cabin').length, desks = live.filter(m => m.type === 'desk').reduce((a, m) => a + (Number(m.seats) || 1), 0), virt = live.filter(m => m.type === 'virtual').length;
+  const cap = (n, c) => c ? Math.round(n * 100 / c) + '% full' : '';
+  const months = []; for(let i = 5; i >= 0; i--) months.push(shiftMonth(mon, -i));
+  const billed = months.map(mo => esR2(state.esInvoices.filter(i => i.status !== 'Cancelled' && (i.date || '').startsWith(mo)).reduce((a, i) => a + (Number(i.total) || 0), 0)));
+  const coll = months.map(mo => esR2(state.esPayments.filter(p => (p.date || '').startsWith(mo)).reduce((a, p) => a + (Number(p.amount) || 0), 0)));
+  const mx = Math.max(1, ...billed, ...coll);
+  const bars = months.map((mo, i) => `<div style="flex:1; text-align:center; min-width:0"><div style="display:flex; gap:3px; align-items:flex-end; justify-content:center; height:110px"><div title="Billed ${inr0(billed[i])}" style="width:42%; background:#3f4fb5; height:${Math.max(2, billed[i] * 100 / mx)}%; border-radius:4px 4px 0 0"></div><div title="Collected ${inr0(coll[i])}" style="width:42%; background:#2e9e6b; height:${Math.max(2, coll[i] * 100 / mx)}%; border-radius:4px 4px 0 0"></div></div><div class="s" style="margin-top:4px">${esc(monthLabel(mo).split(' ')[0].slice(0, 3))}</div><div style="font-size:11px; color:var(--dim)">${billed[i] ? inr0(billed[i]) : '–'}</div></div>`).join('');
+  const openInv = state.esInvoices.filter(i => i.status !== 'Cancelled' && esBalance(i) > 0.01), age = {'Not due':0,'1 to 30 days':0,'31 to 60 days':0,'61 to 90 days':0,'Over 90 days':0};
+  openInv.forEach(i => { const od = i.dueDate ? -esDays(i.dueDate) : 0, b = esBalance(i); if(od <= 0) age['Not due'] += b; else if(od <= 30) age['1 to 30 days'] += b; else if(od <= 60) age['31 to 60 days'] += b; else if(od <= 90) age['61 to 90 days'] += b; else age['Over 90 days'] += b; });
+  const held = state.esMembers.filter(m => m.depositStatus === 'held').reduce((a, m) => a + (Number(m.deposit) || 0), 0);
+  const aggTop = esAggNames().map(n => ({n, s: esAggStats(n)})).sort((a, b) => b.s.active - a.s.active).slice(0, 6);
+  const todayVis = state.esVisitors.filter(v => v.date === t), todayRoom = state.esBookings.filter(b => b.date === t && b.status !== 'Cancelled');
+  const openEnq = state.esEnquiries.filter(esEnqOpen), fu = openEnq.filter(e => e.followUp && e.followUp <= t).length, openIss = state.esIssues.filter(i => i.status !== 'Resolved');
+  const pad = 'padding:18px; margin-bottom:16px';
+  return `
+    <div class="kpis">
+      ${kpiBox('building', 'Cabins occupied', `${cabins} / ${cfg.cabins}`, cap(cabins, cfg.cabins))}
+      ${kpiBox('users', 'Desks occupied', `${desks} / ${cfg.desks}`, cap(desks, cfg.desks))}
+      ${kpiBox('globe', 'Virtual offices', virt, 'active plans')}
+      ${kpiBox('rupee', 'Deposits held', inr0(held), 'to return at exit')}
+    </div>
+    <div class="kpis">
+      ${kpiBox('door', 'Visitors today', todayVis.length, `${todayVis.filter(v => v.status === 'Checked in').length} inside now`)}
+      ${kpiBox('day', 'Room bookings today', todayRoom.length, todayRoom.length ? todayRoom.map(b => b.start).sort()[0] + ' first' : 'none')}
+      ${kpiBox('spark', 'Enquiries open', openEnq.length, fu + ' follow-ups due')}
+      ${kpiBox('tool', 'Issues open', openIss.length, openIss.filter(i => i.priority === 'Urgent').length + ' urgent')}
+    </div>
+    <div class="tcard" style="${pad}"><div style="display:flex; justify-content:space-between; margin-bottom:12px"><div style="font-weight:600">Billed and collected, last 6 months</div><div class="s"><span style="color:#3f4fb5">&#9632;</span> Billed &nbsp; <span style="color:#2e9e6b">&#9632;</span> Collected</div></div><div style="display:flex; gap:8px">${bars}</div></div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:10px">Money still to receive (${inr0(openInv.reduce((a, i) => a + esBalance(i), 0))})</div>
+      <table class="dtable"><tbody>${Object.entries(age).map(([k, v]) => `<tr><td>${k}</td><td class="num">${v > 0.01 ? inr0(v) : '–'}</td></tr>`).join('')}</tbody></table></div>
+    <div class="tcard" style="${pad}"><div style="font-weight:600; margin-bottom:10px">Busiest aggregators</div>
+      ${aggTop.length ? `<table class="dtable"><tbody>${aggTop.map(x => `<tr class="click" onclick="setTab('ecoagg'); state.esAggView=${escAttr(x.n).replace(/"/g, '&quot;')}; render();"><td>${esc(x.n)}</td><td class="num">${x.s.active} active</td><td class="num">${x.s.out > 0.01 ? inr0(x.s.out) + ' due' : '–'}</td></tr>`).join('')}</tbody></table>` : '<div class="s">No aggregator bookings yet.</div>'}</div>`;
+}
+
 function NAV(){
   if(state.role === 'meal') return [{label:'', items:[['catering','Meals sold','cal']]}];
   if(state.role === 'cafe') return [{label:'', items:[['cafe','Cafeteria stock','box']]}];
@@ -2709,7 +3094,7 @@ function NAV(){
     {label: client ? 'My Account' : 'Customers', items:[['clients', client ? 'Company Profile' : 'Clients','users'],['contracts','AMC Contracts','shield']]},
     {label:'Assets & Compliance', items:[['assets','Asset Register','box'],['certificates','FE Certificates','flame']]}
   ];
-  if(!client) g.push({label:'EcoSpace', items:[['ecohome','EcoSpace','building'],['ecomembers','Members','users'],['ecoinvoices','Invoices','file'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal']]});
+  if(!client) g.push({label:'EcoSpace', items:[['ecohome','EcoSpace','building'],['ecodash','Dashboard','chart'],['ecomembers','Members','users'],['ecoagg','Aggregators','globe'],['ecoinvoices','Invoices','file'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal'],['ecoroom','Conference room','day'],['ecovisitors','Visitors','door'],['ecoenq','Enquiries','spark'],['ecoissues','Issues','tool']]});
   if(!client) g.push({label:'Catering & Cafe', items:[['catering','Catering','cal'],['cafe','Cafeteria Stock','box']]});
   if(!client) g.push({label:'Administration', items:[['access','Users & Access','key'],['settings','Data & Settings','db']]});
   return g;
@@ -2719,8 +3104,8 @@ function tabsFor(){ return navItems(); }
 function groupOf(id){ const g = NAV().find(x => x.items.some(i => i[0] === id)); return g ? g.label : ''; }
 const TITLES = {overview:'Dashboard', tickets:'Service Tickets', reports:'Service Reports', schedule:'PM Schedule',
   get clients(){ return state.role === 'client' ? 'Company Profile' : 'Clients'; }, contracts:'AMC Contracts', assets:'Asset Register',
-  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecoinvoices:'EcoSpace Invoices', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
-const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item', ecomembers:'New member', ecopasses:'New pass', ecoinvoices:'New invoice'};
+  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecoinvoices:'EcoSpace Invoices', ecodash:'EcoSpace Dashboard', ecoagg:'Aggregators', ecoroom:'Conference room', ecovisitors:'Visitors and parcels', ecoenq:'Enquiries', ecoissues:'Member issues', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
+const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item', ecomembers:'New member', ecopasses:'New pass', ecoinvoices:'New invoice', ecoagg:'New aggregator', ecoroom:'New booking', ecovisitors:'Log visitor', ecoenq:'New enquiry', ecoissues:'New issue'};
 function tabCount(id){
   if(id === 'tickets'){ const n = scoped(state.tickets).filter(t => t.status !== 'Resolved').length; return n || ''; }
   if(id === 'cafe'){ const n = cafeLowItems().length; return n || ''; }
@@ -2742,7 +3127,7 @@ function avatar(name){ return `<div class="avatar">${esc(initials(name))}</div>`
 function avatarMini(name){ return `<span class="avatar" style="width:26px; height:26px; font-size:10.5px; border-radius:6px; display:inline-grid">${esc(initials(name))}</span>`; }
 
 function setTab(t){
-  state.tab = t; state.filter = 'all'; state.q = ''; state.clientView = null; state.moreOpen = false; state._count = (t === 'overview');
+  state.tab = t; state.filter = 'all'; state.q = ''; state.clientView = null; state.moreOpen = false; state.esAggView = null; state._count = (t === 'overview');
   if(t === 'settings'){ state.dataMsg = null; state.importPending = null; }
   render();
   if(t === 'access' && state.role === 'staff'){ loadAccessList(); loadSiteList(); }
@@ -2780,6 +3165,11 @@ function handleAdd(){
   else if(state.tab === 'ecomembers') openModal('esMember', {type:'virtual', status:'Active'}, true);
   else if(state.tab === 'ecopasses') openModal('esPass', {date: todayStr(), seats:1}, true);
   else if(state.tab === 'ecoinvoices') openModal('esInvoice', {date: todayStr()}, true);
+  else if(state.tab === 'ecoagg') openModal('esAggregator', {status:'Active', terms:15}, true);
+  else if(state.tab === 'ecovisitors') openModal('esVisitor', {date: todayStr(), type:'Guest / meeting', status:'Checked in', timeIn: nowHM()}, true);
+  else if(state.tab === 'ecoroom') openModal('esBooking', {date: todayStr(), status:'Booked'}, true);
+  else if(state.tab === 'ecoenq') openModal('esEnquiry', {date: todayStr(), status:'New'}, true);
+  else if(state.tab === 'ecoissues') openModal('esIssue', {date: todayStr(), status:'Open', priority:'Normal'}, true);
 }
 // Live updates must never wipe a form someone is filling in
 function softRender(){
@@ -2825,6 +3215,12 @@ function pageSub(){
   if(t === 'ecohome') return 'Renewals, deposits and members at a glance';
   if(t === 'ecomembers') return `${state.esMembers.length} members and bookings`;
   if(t === 'ecoinvoices') return `${state.esInvoices.length} invoices`;
+  if(t === 'ecodash') return 'Occupancy, money and today at a glance';
+  if(t === 'ecoagg') return state.esAggView ? 'Aggregator details' : `${esAggNames().length} aggregators, their contacts, prices and bookings`;
+  if(t === 'ecoroom') return `${esCfg().roomFreeHrs} free hours a month, then ${inr0(esCfg().roomRate)} an hour`;
+  if(t === 'ecovisitors') return 'Guests, officials, bank verifications and parcels';
+  if(t === 'ecoenq') return `${state.esEnquiries.length} enquiries`;
+  if(t === 'ecoissues') return `${state.esIssues.length} member issues`;
   if(t === 'ecodeposits') return 'Deposits held and due for return';
   if(t === 'ecopasses') return `${state.esPasses.length} day passes`;
   if(t === 'cafe') return `${state.cafeItems.filter(i => i.active !== 'No').length} items · daily closing stock`;
@@ -2934,6 +3330,12 @@ function renderTab(){
     case 'ecohome': return state.role === 'staff' ? renderEcoHome() : '';
     case 'ecomembers': return state.role === 'staff' ? renderEcoMembers() : '';
     case 'ecoinvoices': return state.role === 'staff' ? renderEcoInvoices() : '';
+    case 'ecodash': return state.role === 'staff' ? renderEcoDash() : '';
+    case 'ecoagg': return state.role === 'staff' ? renderEcoAgg() : '';
+    case 'ecoroom': return state.role === 'staff' ? renderEcoRoom() : '';
+    case 'ecovisitors': return state.role === 'staff' ? renderEcoVisitors() : '';
+    case 'ecoenq': return state.role === 'staff' ? renderEcoEnq() : '';
+    case 'ecoissues': return state.role === 'staff' ? renderEcoIssues() : '';
     case 'ecodeposits': return state.role === 'staff' ? renderEcoDeposits() : '';
     case 'ecopasses': return state.role === 'staff' ? renderEcoPasses() : '';
     case 'catering': return state.role === 'staff' ? renderCatering() : (state.role === 'meal' || state.role === 'both') ? renderMealEntry() : '';
@@ -3024,6 +3426,11 @@ function listHTML(){
   if(t === 'ecomembers') return esMembersHTML();
   if(t === 'ecopasses') return esPassesHTML();
   if(t === 'ecoinvoices') return esInvoicesHTML();
+  if(t === 'ecoagg') return esAggListHTML();
+  if(t === 'ecoroom') return esBookingsHTML();
+  if(t === 'ecovisitors') return esVisitorsHTML();
+  if(t === 'ecoenq') return esEnquiriesHTML();
+  if(t === 'ecoissues') return esIssuesHTML();
   if(t === 'contracts'){
     let list = scoped(state.contracts).slice().sort((a,b) => new Date(a.endDate) - new Date(b.endDate));
     if(state.filter !== 'all') list = list.filter(c => CONTRACT_STATUS(c).status === state.filter);
@@ -3631,6 +4038,173 @@ function renderModal(){
       </div>
       <div class="field"><label>Condition</label>${seg('status', ASSET_STATUS, data.status || 'Working')}</div>
       <div class="field"><label>Notes${OPT}</label><textarea name="notes">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'esAggregator'){
+    title = isNew ? 'New aggregator' : 'Aggregator details';
+    sub = data.name || '';
+    const nc = Math.max(5, (data._nc || 0) + 1), nr = Math.max(8, (data._nr || 0) + 1);
+    fields = `
+      ${fsec('Company details')}
+      <div class="row2">
+        <div class="field"><label>Aggregator name${REQ}</label><input name="name" value="${esc(data.name)}" ${isNew ? '' : 'readonly'}></div>
+        <div class="field"><label>Registered / legal name</label><input name="legalName" value="${esc(data.legalName)}"></div>
+      </div>
+      ${isNew ? '' : '<div class="s" style="margin:-6px 0 10px">The name is used on every booking, so it is fixed here.</div>'}
+      <div class="row2">
+        <div class="field"><label>GSTIN</label><input name="gstin" value="${esc(data.gstin)}"></div>
+        <div class="field"><label>PAN</label><input name="pan" value="${esc(data.pan)}"></div>
+      </div>
+      <div class="field"><label>Registered address</label><input name="address" value="${esc(data.address)}"></div>
+      <div class="row2">
+        <div class="field"><label>City</label><input name="city" value="${esc(data.city)}"></div>
+        <div class="field"><label>State</label><input name="state" value="${esc(data.state)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Pincode</label><input name="pincode" value="${esc(data.pincode)}"></div>
+        <div class="field"><label>Website</label><input name="website" value="${esc(data.website)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Main phone</label><input name="phone" type="tel" value="${esc(data.phone)}"></div>
+        <div class="field"><label>General email</label><input name="email" type="email" value="${esc(data.email)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Status</label><select name="status">${['Active','On hold','Terminated'].map(v => `<option ${(data.status || 'Active') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Onboarded on</label><input type="date" name="onboarded" value="${esc(data.onboarded)}"></div>
+      </div>
+      ${fsec('Contact people', 'Contact 1 is the main contact. Add owner, operations, accounts and sales people with every number.')}
+      <datalist id="esRoleList">${ES_AGG_ROLES.map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+      ${Array.from({length: nc}, (_, i) => i + 1).map(n => `<div style="border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:10px">
+        <div class="s" style="margin-bottom:6px; font-weight:600">Contact ${n}${n === 1 ? ' (main)' : ''}</div>
+        <div class="row2"><div class="field"><label>Name</label><input name="c${n}n" value="${esc(data['c' + n + 'n'])}"></div><div class="field"><label>Role / designation</label><input name="c${n}r" list="esRoleList" value="${esc(data['c' + n + 'r'])}"></div></div>
+        <div class="row2"><div class="field"><label>Mobile</label><input name="c${n}p" type="tel" value="${esc(data['c' + n + 'p'])}"></div><div class="field"><label>Alternate / WhatsApp number</label><input name="c${n}q" type="tel" value="${esc(data['c' + n + 'q'])}"></div></div>
+        <div class="field" style="margin-bottom:0"><label>Email</label><input name="c${n}e" type="email" value="${esc(data['c' + n + 'e'])}"></div></div>`).join('')}
+      ${fsec('Rate card', 'Price per booking before GST. These prices are used when invoices are created.')}
+      <datalist id="esPurposeList">${ES_PURPOSES.map(r => `<option value="${esc(r)}">`).join('')}</datalist>
+      ${Array.from({length: nr}, (_, i) => i + 1).map(n => `<div class="row2"><div class="field"><label>Service ${n}</label><input name="r${n}p" list="esPurposeList" value="${esc(data['r' + n + 'p'])}"></div><div class="field"><label>Price (₹)</label><input name="r${n}v" type="number" min="0" step="0.01" value="${esc(data['r' + n + 'v'])}"></div></div>`).join('')}
+      ${fsec('Agreement and payment terms')}
+      <div class="row2">
+        <div class="field"><label>Agreement start</label><input type="date" name="agreementStart" value="${esc(data.agreementStart)}"></div>
+        <div class="field"><label>Agreement end</label><input type="date" name="agreementEnd" value="${esc(data.agreementEnd)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Agreement reference</label><input name="agreementRef" value="${esc(data.agreementRef)}"></div>
+        <div class="field"><label>Payment terms (days)</label><input name="terms" type="number" min="0" value="${esc(data.terms === undefined || data.terms === '' ? 15 : data.terms)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Settlement</label><select name="settlement">${['','Per invoice','Monthly','Fortnightly','Weekly'].map(v => `<option ${data.settlement === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Revenue share / commission (%)</label><input name="commission" type="number" min="0" step="0.01" value="${esc(data.commission)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>TDS deducted by aggregator (%)</label><input name="tds" type="number" min="0" step="0.01" value="${esc(data.tds)}"></div>
+        <div class="field"><label>Yearly price increase (%)</label><input name="escalation" type="number" min="0" step="0.01" value="${esc(data.escalation)}"></div>
+      </div>
+      <div class="field"><label>KYC / documents</label><select name="kyc">${['','Received','Pending','Not required'].map(v => `<option ${data.kyc === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      ${fsec('Bank details for payments')}
+      <div class="row2">
+        <div class="field"><label>Bank</label><input name="bankName" value="${esc(data.bankName)}"></div>
+        <div class="field"><label>Account name</label><input name="accountName" value="${esc(data.accountName)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Account number</label><input name="accountNo" value="${esc(data.accountNo)}"></div>
+        <div class="field"><label>IFSC</label><input name="ifsc" value="${esc(data.ifsc)}"></div>
+      </div>
+      <div class="field"><label>UPI ID</label><input name="upi" value="${esc(data.upi)}"></div>
+      <div class="field"><label>Notes</label><textarea name="notes" rows="3">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'esVisitor'){
+    title = isNew ? 'Log a visitor' : 'Visitor entry';
+    const official = ES_OFFICIAL.includes(data.type), parcel = data.type === 'Courier / parcel';
+    fields = `
+      ${esMemberList('esMemList')}
+      <div class="row2">
+        <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Type of visit</label><select name="type" onchange="state.modal.data = {...state.modal.data, ...Object.fromEntries(new FormData(this.form))}; render();">${ES_VIS_TYPES.map(v => `<option ${data.type === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>${parcel ? 'Delivery person' : 'Visitor name'}${REQ}</label><input name="name" value="${esc(data.name)}"></div>
+        <div class="field"><label>${parcel ? 'Courier company' : 'Company / office'}</label><input name="org" value="${esc(data.org)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(data.phone)}"></div>
+        <div class="field"><label>Visiting (member)</label><input name="member" list="esMemList" value="${esc(data.member)}"></div>
+      </div>
+      ${official ? `<div class="row2"><div class="field"><label>Officer designation</label><input name="officerRole" value="${esc(data.officerRole)}"></div><div class="field"><label>Department / office</label><input name="dept" value="${esc(data.dept)}"></div></div>
+      <div class="field"><label>Notice / letter reference</label><input name="refNo" value="${esc(data.refNo)}"></div>` : ''}
+      ${parcel ? `<div class="row2"><div class="field"><label>Tracking / AWB no.</label><input name="awb" value="${esc(data.awb)}"></div><div class="field"><label>Number of parcels</label><input name="parcels" type="number" min="1" value="${esc(data.parcels || 1)}"></div></div>
+      <div class="field"><label>Collected by</label><input name="collectedBy" value="${esc(data.collectedBy)}"></div>` : ''}
+      <div class="row2">
+        <div class="field"><label>Time in</label><input type="time" name="timeIn" value="${esc(data.timeIn)}"></div>
+        <div class="field"><label>Time out</label><input type="time" name="timeOut" value="${esc(data.timeOut)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Status</label><select name="status">${ES_VIS_STATUS.map(v => `<option ${data.status === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>ID shown at the desk</label><select name="idType">${['','Aadhaar','PAN','Driving licence','Office ID card','Passport','Voter ID','Not asked'].map(v => `<option ${data.idType === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>Purpose / notes</label><textarea name="purpose" rows="2">${esc(data.purpose)}</textarea></div>
+      <div class="s">Note the type of ID only. Do not type the ID number here.</div>`;
+  } else if(type === 'esBooking'){
+    title = isNew ? 'Book the conference room' : 'Conference room booking';
+    sub = `First ${esCfg().roomFreeHrs} hours each month are free, then ${inr0(esCfg().roomRate)} an hour plus GST.`;
+    fields = `
+      ${esMemberList('esMemList')}
+      <div class="field"><label>Member${REQ}</label><input name="member" list="esMemList" value="${esc(data.member)}"></div>
+      <div class="row2">
+        <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Status</label><select name="status">${['Booked','Completed','Cancelled'].map(v => `<option ${(data.status || 'Booked') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Start time${REQ}</label><input type="time" name="start" value="${esc(data.start)}"></div>
+        <div class="field"><label>End time${REQ}</label><input type="time" name="end" value="${esc(data.end)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>People attending</label><input name="people" type="number" min="1" value="${esc(data.people)}"></div>
+        <div class="field"><label>Purpose</label><input name="purpose" value="${esc(data.purpose)}"></div>
+      </div>`;
+  } else if(type === 'esEnquiry'){
+    title = isNew ? 'New enquiry' : 'Enquiry';
+    fields = `
+      <div class="row2">
+        <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Status</label><select name="status">${ES_ENQ_STATUS.map(v => `<option ${(data.status || 'New') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Name${REQ}</label><input name="name" value="${esc(data.name)}"></div>
+        <div class="field"><label>Company</label><input name="company" value="${esc(data.company)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Phone</label><input name="phone" type="tel" value="${esc(data.phone)}"></div>
+        <div class="field"><label>Email</label><input name="email" type="email" value="${esc(data.email)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Interested in</label><select name="interest">${['', ...ES_ENQ_INTEREST].map(v => `<option ${data.interest === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Seats</label><input name="seats" type="number" min="1" value="${esc(data.seats)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Budget per month (₹)</label><input name="budget" type="number" min="0" value="${esc(data.budget)}"></div>
+        <div class="field"><label>Source</label><select name="source">${['', ...ES_ENQ_SOURCES].map(v => `<option ${data.source === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Next follow-up</label><input type="date" name="followUp" value="${esc(data.followUp)}"></div>
+        <div class="field"><label>Handled by</label><input name="owner" value="${esc(data.owner)}"></div>
+      </div>
+      <div class="field"><label>Reason if lost</label><input name="lostReason" value="${esc(data.lostReason)}"></div>
+      <div class="field"><label>Notes</label><textarea name="notes" rows="3">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'esIssue'){
+    title = isNew ? 'New member issue' : 'Member issue';
+    fields = `
+      ${esMemberList('esMemList')}
+      <div class="row2">
+        <div class="field"><label>Date raised${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Member</label><input name="member" list="esMemList" value="${esc(data.member)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Category</label><select name="category">${['', ...ES_ISSUE_CATS].map(v => `<option ${data.category === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Priority</label><select name="priority">${['Low','Normal','High','Urgent'].map(v => `<option ${(data.priority || 'Normal') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>What is the issue${REQ}</label><textarea name="description" rows="3">${esc(data.description)}</textarea></div>
+      <div class="row2">
+        <div class="field"><label>Status</label><select name="status">${ES_ISSUE_STATUS.map(v => `<option ${(data.status || 'Open') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>Assigned to</label><input name="assignedTo" value="${esc(data.assignedTo)}"></div>
+      </div>
+      <div class="field"><label>What was done to fix it</label><textarea name="resolution" rows="2">${esc(data.resolution)}</textarea></div>`;
   } else if(type === 'esInvoice'){
     title = 'New invoice';
     fields = `
@@ -3705,6 +4279,8 @@ function renderModal(){
         <div class="field"><label>Renewal follow-up</label><select name="renewalStatus">${['','Interested','Not responding','Not interested','Renewed'].map(v => `<option ${data.renewalStatus === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       </div>
       <div class="field"><label>Notes</label><textarea name="note" rows="2">${esc(data.note || data.billingNote)}</textarea></div>
+      ${fsec('Onboarding checklist')}
+      <div class="field"><div class="checks">${ES_ONB.map(([k, l]) => `<label class="check"><input type="checkbox" name="ob_${k}" value="Yes" ${data['ob_' + k] ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></div>
       ${!isNew && data.dateNote ? `<div class="s" style="margin-bottom:10px">${esc(data.dateNote)}</div>` : ''}
       ${!isNew && data.renewalNote ? `<div class="s" style="margin-bottom:10px">Earlier follow-up notes: ${esc(data.renewalNote)}</div>` : ''}
       ${!isNew && data.depositNote ? `<div class="s" style="margin-bottom:10px">Deposit sheet notes: ${esc(data.depositNote)}</div>` : ''}
@@ -3844,7 +4420,7 @@ function renderModal(){
         <form onsubmit="submitModal(event)" novalidate>
           <fieldset class="ro" ${ro ? 'disabled' : ''}>${fields}</fieldset>
           <div class="modal-actions">
-            ${!isNew && !ro ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
+            ${!isNew && !ro && type !== 'esAggregator' ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
             <button type="button" class="btn btn-ghost" onclick="closeModal()">${ro ? 'Close' : 'Cancel'}</button>
             ${ro ? '' : `<button type="submit" class="btn btn-primary">${saveLabel}</button>`}
           </div>
@@ -3881,7 +4457,7 @@ function undoable(kind, rec, label){
     catch(e){ toast(writeError(e)); }
   });
 }
-const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item', esMember:'Member', esPass:'Day pass', esInvoice:'Invoice', esPayment:'Payment'};
+const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item', esMember:'Member', esPass:'Day pass', esInvoice:'Invoice', esPayment:'Payment', esAggregator:'Aggregator', esVisitor:'Visitor entry', esBooking:'Booking', esEnquiry:'Enquiry', esIssue:'Issue'};
 function deleteCurrent(){
   const {type, data} = state.modal;
   const label = KIND_LABEL[type] || 'Record', kind = KIND_OF[type];
