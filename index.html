@@ -598,6 +598,7 @@ let state = {
   reportView: null, // report object currently open in full-screen preview
   certView: null,
   confirmCertDelete: false,
+  myPlan: null, memberId: '',
   access: {loaded:false, list:[], email:'', company:'', sites:[], busy:false, msg:null},
   filter: 'all'
 };
@@ -605,7 +606,7 @@ let state = {
 // ---- Data layer: Supabase (Postgres + Realtime + Auth) ----
 const CORE_KINDS = ['contracts', 'clients', 'tickets', 'reports', 'assets', 'notes', 'certificates'];
 const KINDS = [...CORE_KINDS, 'mealCfg', 'mealLogs', 'cafeItems', 'cafeStock', 'esMembers', 'esPasses', 'esAggregators', 'esInvoices', 'esPayments', 'esCfg', 'esVisitors', 'esBookings', 'esEnquiries', 'esIssues'];
-const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses', esInvoice:'esInvoices', esPayment:'esPayments', esAggregator:'esAggregators', esVisitor:'esVisitors', esBooking:'esBookings', esEnquiry:'esEnquiries', esIssue:'esIssues'};
+const KIND_OF = {contract:'contracts', client:'clients', ticket:'tickets', reportForm:'reports', asset:'assets', note:'notes', certForm:'certificates', cafeItem:'cafeItems', esMember:'esMembers', esPass:'esPasses', esInvoice:'esInvoices', esPayment:'esPayments', mVisitor:'esVisitors', mIssue:'esIssues', esAggregator:'esAggregators', esVisitor:'esVisitors', esBooking:'esBookings', esEnquiry:'esEnquiries', esIssue:'esIssues'};
 KINDS.forEach(k => { if(!Array.isArray(state[k])) state[k] = []; });
 let SB = null, SAMPLE = null, DOWNLOADS = null;
 const firstSeen = new Set();
@@ -621,7 +622,7 @@ const CACHE_KEY = 'conx-ops-data';
 let _cacheT = null;
 function saveCache(){
   clearTimeout(_cacheT);
-  _cacheT = setTimeout(() => { try{ const o = {v: APP_VERSION, at: Date.now(), role: state.role, clientName: state.clientName, clientSites: state.clientSites}; KINDS.forEach(k => o[k] = state[k]); localStorage.setItem(CACHE_KEY, JSON.stringify(o)); }catch(e){} }, 300);
+  _cacheT = setTimeout(() => { try{ const o = {v: APP_VERSION, at: Date.now(), role: state.role, clientName: state.clientName, clientSites: state.clientSites, memberId: state.memberId, myPlan: state.myPlan}; KINDS.forEach(k => o[k] = state[k]); localStorage.setItem(CACHE_KEY, JSON.stringify(o)); }catch(e){} }, 300);
 }
 function readCache(){ try{ const o = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); return (o && CORE_KINDS.every(k => Array.isArray(o[k]))) ? o : null; }catch(e){ return null; } }
 function clearCache(){ try{ localStorage.removeItem(CACHE_KEY); }catch(e){} }
@@ -677,7 +678,7 @@ async function signOut(){
   await SB.auth.signOut();
   if(channel){ SB.removeChannel(channel); channel = null; }
   clearCache();
-  state.role = 'staff'; state.clientName = ''; state.clientSites = []; state.readOnly = false;
+  state.role = 'staff'; state.clientName = ''; state.clientSites = []; state.readOnly = false; state.memberId = ''; state.myPlan = null;
   KINDS.forEach(k => state[k] = []);
   state.loaded = false; state.needLogin = true; state.modal = null; state.dataOpen = false; state.reportView = null; state.clientView = null; state.moreOpen = false; state.tab = 'overview';
   render();
@@ -686,7 +687,7 @@ async function signOut(){
 // Staff see and edit everything. A client login is tied to one company and is view-only.
 async function loadRole(){
   const cached = readCache();
-  state.role = 'staff'; state.clientName = ''; state.clientSites = []; state.readOnly = false;
+  state.role = 'staff'; state.clientName = ''; state.clientSites = []; state.readOnly = false; state.memberId = ''; state.myPlan = null;
   try{
     const {data:{session}} = await SB.auth.getSession();
     const uid = session && session.user && session.user.id; if(!uid) return;
@@ -701,12 +702,12 @@ async function loadRole(){
     if(st.error) throw st.error;
     if(!st.data){
       state.role = 'none';
-      const sa = await SB.from('site_access').select('role').eq('user_id', uid).maybeSingle();
-      if(!sa.error && sa.data && (sa.data.role === 'meal' || sa.data.role === 'cafe' || sa.data.role === 'both')) state.role = sa.data.role;
+      const sa = await SB.from('site_access').select('role,member_id').eq('user_id', uid).maybeSingle();
+      if(!sa.error && sa.data && ['meal','cafe','both','frontdesk','member'].includes(sa.data.role)){ state.role = sa.data.role; state.memberId = sa.data.member_id || ''; }
     }
   }catch(e){
     // offline: fall back to the role last seen on this device
-    if(cached && (cached.role === 'meal' || cached.role === 'cafe' || cached.role === 'both')){ state.role = cached.role; }
+    if(cached && ['meal','cafe','both','frontdesk','member'].includes(cached.role)){ state.role = cached.role; state.memberId = cached.memberId || ''; state.myPlan = cached.myPlan || null; }
     if(cached && cached.role === 'client'){ state.role = 'client'; state.clientName = cached.clientName || ''; state.clientSites = cached.clientSites || []; state.readOnly = true; }
   }
 }
@@ -716,6 +717,8 @@ async function enter(){
   await loadRole();
   if(state.role === 'none'){ state.loaded = true; render(); return; }
   if(isSite()) state.tab = state.role === 'cafe' ? 'cafe' : 'catering';
+  if(state.role === 'frontdesk') state.tab = 'ecohome';
+  if(state.role === 'member'){ state.tab = 'mhome'; await loadMyPlan(); }
   const saved = readCache();   // show the copy on this device straight away
   if(saved){ KINDS.forEach(k => state[k] = Array.isArray(saved[k]) ? saved[k] : []); state.loaded = true; }
   render();
@@ -803,6 +806,7 @@ async function sendBackupNow(){
 }
 
 async function upsert(kind, obj){
+  if(/^es/.test(kind)) obj = {...obj, lastBy: state.userEmail || '', lastAt: new Date().toISOString()};   // who changed it, and when
   const before = state[kind];
   state[kind] = before.some(x => x.id === obj.id)
     ? before.map(x => x.id === obj.id ? obj : x)
@@ -881,6 +885,7 @@ function openModal(type, data, isNew){
     state.modal.data.serialNo = state.modal.suggestedSerial;
   }
   render();
+  if(type === 'mBooking') setTimeout(mRoomBusy, 60);
 }
 function closeModal(){ state.modal = null; render(); }
 
@@ -897,6 +902,9 @@ const REQUIRED_FIELDS = {
   esPass: [['date','Date']],
   esInvoice: [['party','Billed to']],
   esPayment: [['date','Date']],
+  mVisitor: [['date','Date'], ['name','Visitor name']],
+  mIssue: [['description','What is the issue']],
+  mBooking: [['date','Date'], ['start','Start time'], ['end','End time']],
   esAggregator: [['name','Aggregator name']],
   esVisitor: [['date','Date'], ['name','Visitor name']],
   esBooking: [['member','Member'], ['date','Date'], ['start','Start time'], ['end','End time']],
@@ -914,7 +922,7 @@ async function submitModal(e){
   const {type, isNew} = state.modal;
   if(type === 'contract'){ obj.systemTypes = fd.getAll('systemTypes'); obj.systemType = obj.systemTypes.join(', '); }
   if(type === 'certForm'){ obj.rows = gatherCylinders(form); }
-  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass' || type === 'esPayment' || type === 'esVisitor' || type === 'esBooking' || type === 'esEnquiry' || type === 'esIssue') Object.assign(obj, {...state.modal.data, ...obj});
+  if(type === 'cafeItem' || type === 'esMember' || type === 'esPass' || type === 'esPayment' || type === 'esVisitor' || type === 'esBooking' || type === 'esEnquiry' || type === 'esIssue' || type === 'mVisitor' || type === 'mIssue') Object.assign(obj, {...state.modal.data, ...obj});
   if(type === 'esPass'){ obj.gst = Math.round((Number(obj.amount) || 0) * ES_GST) / 100; obj.total = esTotal(obj.amount); obj.amount = Number(obj.amount) || 0; }
   if(type === 'esMember' && obj.depositStatus !== 'refunded') delete obj.refundDate;
   if(type === 'esMember') ES_ONB.forEach(([k]) => { obj['ob_' + k] = fd.get('ob_' + k) ? 'Yes' : ''; });
@@ -945,6 +953,10 @@ async function submitModal(e){
     if((obj.status === 'Checked out' || obj.status === 'Parcel collected') && !obj.timeOut) obj.timeOut = nowHM();
     if(isNew){ obj.by = state.userEmail || ''; obj.at = new Date().toISOString(); }
   }
+  if(type === 'mVisitor' || type === 'mIssue'){
+    obj.memberId = state.memberId; obj.member = myName();
+    if(isNew){ obj.status = type === 'mVisitor' ? 'Expected' : 'Open'; obj.by = state.userEmail || ''; obj.at = new Date().toISOString(); if(type === 'mIssue'){ obj.date = todayStr(); obj.source = 'Member portal'; } }
+  }
   if(type === 'esIssue' && obj.status === 'Resolved' && !obj.resolvedDate) obj.resolvedDate = todayStr();
   if(type === 'esIssue' && obj.status !== 'Resolved') obj.resolvedDate = '';
   if(type === 'esPayment'){
@@ -970,6 +982,7 @@ async function submitModal(e){
     return;
   }
 
+  if(type === 'mBooking'){ await memberBook(obj); return; }
   obj.id = state.modal.data.id || cid();
   state.saving = true;
   try{
@@ -1904,7 +1917,7 @@ async function accSite(role){
     const {data, error} = await SB.rpc('set_site', {p_email: email, p_role: role}); if(error) throw error;
     if(data === 'NOUSER') a.msg = {kind:'err', text:'No login with that email yet. In Supabase > Authentication > Users, add the user first, then come back.'};
     else if(data === 'STAFF') a.msg = {kind:'err', text:'That login is staff already. Use a different email for the on-site person.'};
-    else { a.msg = {kind:'ok', text: role === 'none' ? email + ' on-site access removed.' : email + (role === 'meal' ? ' can now enter meals sold only.' : role === 'both' ? ' can now enter meals sold and cafeteria stock.' : ' can now enter cafeteria stock only.')}; a.email = ''; }
+    else { a.msg = {kind:'ok', text: role === 'none' ? email + ' on-site access removed.' : email + (role === 'frontdesk' ? ' can now use the EcoSpace screens only.' : role === 'meal' ? ' can now enter meals sold only.' : role === 'both' ? ' can now enter meals sold and cafeteria stock.' : ' can now enter cafeteria stock only.')}; a.email = ''; }
   }catch(e){ a.msg = {kind:'err', text:'Could not save. Run the on-site login SQL in Supabase once, then try again.'}; }
   a.busy = false; await loadSiteList();
 }
@@ -2687,7 +2700,7 @@ function esInvoiceHTML(inv){
 function renderEsInvoice(){
   const inv = state.esInvoices.find(x => x.id === state.esInvView); if(!inv) return '';
   const pays = state.esPayments.filter(p => p.invoiceId === inv.id).sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.at).localeCompare(String(b.at)));
-  const reversed = new Set(state.esPayments.filter(p => p.reverses).map(p => p.reverses)), can = !state.readOnly && inv.status !== 'Cancelled';
+  const reversed = new Set(state.esPayments.filter(p => p.reverses).map(p => p.reverses)), can = !state.readOnly && esStaff() && inv.status !== 'Cancelled';
   return `
     <div class="report-overlay">
       <div class="report-toolbar">
@@ -2757,7 +2770,7 @@ function esDigits(p){ return String(p || '').replace(/\D/g, ''); }
 function esWaLink(p, text){ let d = esDigits(p); if(d.length === 10) d = '91' + d; return d ? 'https://wa.me/' + d + (text ? '?text=' + encodeURIComponent(text) : '') : ''; }
 function nowHM(){ const d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
 function esMemberByName(n){ return state.esMembers.find(m => esName(m) === n) || state.esMembers.find(m => m.client === n); }
-function esMemberList(id){ return `<datalist id="${id}">${[...new Set(state.esMembers.filter(m => m.status !== 'Cancelled' && m.status !== 'Ended').map(esName))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`; }
+function esMemberDatalist(id){ return `<datalist id="${id}">${[...new Set(state.esMembers.filter(m => m.status !== 'Cancelled' && m.status !== 'Ended').map(esName))].sort().map(n => `<option value="${esc(n)}">`).join('')}</datalist>`; }
 function esLinkBtn(href, label){ return href ? `<a class="mini-btn" style="text-decoration:none; display:inline-block" href="${esc(href)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">${label}</a>` : ''; }
 
 // ----- aggregators -----
@@ -3083,7 +3096,119 @@ function renderEcoDash(){
       ${aggTop.length ? `<table class="dtable"><tbody>${aggTop.map(x => `<tr class="click" onclick="setTab('ecoagg'); state.esAggView=${escAttr(x.n).replace(/"/g, '&quot;')}; render();"><td>${esc(x.n)}</td><td class="num">${x.s.active} active</td><td class="num">${x.s.out > 0.01 ? inr0(x.s.out) + ' due' : '–'}</td></tr>`).join('')}</tbody></table>` : '<div class="s">No aggregator bookings yet.</div>'}</div>`;
 }
 
+// ===================== EcoSpace logins: front desk and member portal =====================
+const ES_NAV = [['ecohome','EcoSpace','building'],['ecodash','Dashboard','chart'],['ecomembers','Members','users'],['ecoagg','Aggregators','globe'],['ecoinvoices','Invoices','file'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal'],['ecoroom','Conference room','day'],['ecovisitors','Visitors','door'],['ecoenq','Enquiries','spark'],['ecoissues','Issues','tool']];
+const M_NAV = [['mhome','My plan','home'],['minvoices','My invoices','file'],['mroom','Conference room','day'],['mvisitors','My visitors','door'],['missues','Help and issues','tool']];
+function esStaff(){ return state.role === 'staff' || state.role === 'frontdesk'; }
+function isMember(){ return state.role === 'member'; }
+function esRoleLabel(){ return {staff:'Staff · full access', frontdesk:'Front desk · EcoSpace', member:'EcoSpace member', client:'Client · view only'}[state.role] || 'On-site login'; }
+function esAuditLine(d){ return d && d.lastBy ? `<div class="s" style="margin-top:10px">Last changed by ${esc(d.lastBy)}${d.lastAt ? ' on ' + esc(new Date(d.lastAt).toLocaleString('en-IN')) : ''}</div>` : ''; }
+async function loadMyPlan(){ try{ const {data, error} = await SB.rpc('member_portal'); if(error) throw error; state.myPlan = data || null; saveCache(); }catch(e){} }
+function myName(){ return state.myPlan ? esName(state.myPlan) : ''; }
+function myInvoices(){ return state.esInvoices.filter(i => i.memberId === state.memberId && i.status !== 'Cancelled').sort((a, b) => String(b.date).localeCompare(String(a.date))); }
+
+function renderMHome(){
+  const p = state.myPlan;
+  if(!p) return `<div class="tcard">${emptyBox('users', 'Your plan is not linked yet', 'Please ask the EcoSpace front desk to link your login.')}</div>`;
+  const cfg = esCfg(), t = todayStr(), mon = t.slice(0, 7), st = esState(p), invs = myInvoices(), out = invs.reduce((a, i) => a + Math.max(0, esBalance(i)), 0), od = invs.filter(esOverdue);
+  const u = Object.values(esRoomUsage(mon)).find(o => o.memberId === state.memberId) || {hrs: 0, billable: 0};
+  const nextB = state.esBookings.filter(b => b.status !== 'Cancelled' && b.date >= t).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start))[0];
+  const exp = state.esVisitors.filter(v => v.status === 'Expected' && v.date >= t).length, inside = state.esVisitors.filter(v => v.status === 'Checked in').length;
+  const lab = (l, v) => `<div><div style="font-size:12px; color:var(--dim)">${l}</div><div style="font-weight:500">${v}</div></div>`;
+  const period = p.dateCheck ? 'Dates are being confirmed by the front desk' : (p.start ? fmtDate(p.start) : '–') + ' to ' + (p.end ? fmtDate(p.end) : '–');
+  return `
+    <div class="kpis">
+      ${kpiBox('rupee', 'To pay', inr0(out), od.length ? od.length + ' overdue' : invs.filter(i => esBalance(i) > 0.01).length + ' open invoices')}
+      ${kpiBox('cal', 'Plan', p.dateCheck ? 'Confirming' : st.k === 'expired' || st.k === 'due7' || st.k === 'due30' ? esc(st.label) : 'Active', p.dateCheck ? '' : (p.end ? 'ends ' + fmtDate(p.end) : ''))}
+      ${kpiBox('day', 'Room hours used', u.hrs, `${Math.max(0, esR2(cfg.roomFreeHrs - u.hrs))} free hours left this month`)}
+      ${kpiBox('door', 'Visitors', exp, inside ? inside + ' inside now' : 'expected')}
+    </div>
+    <div class="tcard" style="padding:18px; margin-bottom:16px"><div style="font-weight:600; margin-bottom:12px">${esc(esName(p))}</div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:14px">
+        ${lab('Plan', esc((ES_TYPES[p.type] || p.type || '') + (p.space ? ' · ' + p.space : '') + (Number(p.seats) > 1 ? ' · ' + p.seats + ' seats' : '')))}
+        ${lab('Period', esc(period))}
+        ${lab('Plan price', p.rent ? inr0(p.rent) + ' <span class="s">+ GST, ' + inr0(esTotal(p.rent)) + ' in all</span>' : '–')}
+        ${lab('Deposit', Number(p.deposit) ? inr0(p.deposit) + ' <span class="s">' + (p.depositStatus === 'refunded' ? 'returned' : 'held by EcoSpace') + '</span>' : '–')}
+      </div></div>
+    <div class="tcard" style="padding:18px; margin-bottom:16px"><div style="font-weight:600; margin-bottom:8px">Next conference room booking</div>
+      ${nextB ? `<div>${esc(fmtDate(nextB.date))}, ${esc(nextB.start)} to ${esc(nextB.end)}</div>` : '<div class="s">Nothing booked.</div>'}
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px"><button class="btn btn-primary sm" onclick="setTab('mroom'); openModal('mBooking', {date: todayStr()}, true)">Book the room</button><button class="btn btn-tonal sm" onclick="setTab('mvisitors'); openModal('mVisitor', {date: todayStr(), type:'Guest / meeting'}, true)">Add a visitor</button><button class="btn btn-tonal sm" onclick="setTab('missues'); openModal('mIssue', {priority:'Normal'}, true)">Report an issue</button></div></div>`;
+}
+function renderMInvoices(){
+  const invs = myInvoices();
+  const rows = invs.map(i => ({click: `state.esInvView='${i.id}'; render();`, cells: [esc(i.no), esc(fmtDate(i.date)), esc(fmtDate(i.dueDate)), inr0(i.total), esBalance(i) > 0.01 ? inr0(esBalance(i)) : '–', esInvBadge(i)]}));
+  return dtable([{h:'Invoice'},{h:'Date'},{h:'Due'},{h:'Total',cls:'num'},{h:'To pay',cls:'num'},{h:'Status'}], rows, emptyBox('file', 'No invoices yet', 'Your invoices will appear here.'), `${invs.length} invoices`);
+}
+function renderMRoom(){
+  const cfg = esCfg(), t = todayStr(), mon = t.slice(0, 7), u = Object.values(esRoomUsage(mon)).find(o => o.memberId === state.memberId) || {hrs: 0, billable: 0, amount: 0};
+  const mine = state.esBookings.filter(b => b.memberId === state.memberId).sort((a, b) => (a.date + a.start).localeCompare(b.date + b.start));
+  const up = mine.filter(b => b.date >= t && b.status !== 'Cancelled'), past = mine.filter(b => b.date < t || b.status === 'Cancelled').reverse().slice(0, 15);
+  const row = (b, cancel) => ({cells: [`<div class="cm">${esc(fmtDate(b.date))}</div><div class="s">${esc(b.start)} to ${esc(b.end)}</div>`, esRoomHrs(b) + ' h', esc(b.purpose || '–'), `<span class="badge ${b.status === 'Cancelled' ? '' : 'ok'}">${esc(b.status || 'Booked')}</span>`, cancel ? `<button class="mini-btn" onclick="mCancelBooking('${b.id}')">Cancel</button>` : '']});
+  const cols = [{h:'When'},{h:'Hours',cls:'num'},{h:'Purpose'},{h:'Status'},{h:''}];
+  return `<div class="kpis">
+      ${kpiBox('day', 'Used this month', u.hrs + ' h', monthLabel(mon))}
+      ${kpiBox('cal', 'Free hours left', Math.max(0, esR2(cfg.roomFreeHrs - u.hrs)) + ' h', cfg.roomFreeHrs + ' free each month')}
+      ${kpiBox('alert', 'Chargeable so far', u.billable + ' h', 'at ' + inr0(cfg.roomRate) + ' an hour + GST')}
+      ${kpiBox('rupee', 'To be added to invoice', inr0(esTotal(u.amount)), 'with GST')}
+    </div>
+    <div style="margin-bottom:14px"><button class="btn btn-primary" onclick="openModal('mBooking', {date: todayStr()}, true)">${ic('plus')}Book the room</button></div>
+    <div style="font-weight:600; margin:6px 0 8px">Upcoming</div>
+    ${dtable(cols, up.map(b => row(b, true)), emptyBox('day', 'No upcoming bookings', 'Book the room with the button above.'))}
+    ${past.length ? `<div style="font-weight:600; margin:18px 0 8px">Earlier</div>${dtable(cols, past.map(b => row(b, false)), '')}` : ''}`;
+}
+async function mRoomBusy(){
+  const f = document.querySelector('.modal form'), box = document.getElementById('busyBox'); if(!f || !box) return;
+  const d = f.elements.date.value; if(!d){ box.textContent = ''; return; }
+  try{ const {data, error} = await SB.rpc('room_busy', {p_date: d}); if(error) throw error;
+    box.innerHTML = (data || []).length ? 'Already booked: ' + data.map(x => esc(x.bstart) + ' to ' + esc(x.bend)).join(', ') : 'The room is free all day.'; }
+  catch(e){ box.textContent = ''; }
+}
+async function memberBook(obj){
+  const err = m => { state.modal.data = {...state.modal.data, ...obj}; state.modal.error = m; state.saving = false; render(); };
+  if(obj.date < todayStr()) return err('Please choose today or a later date.');
+  if(!(esHM(obj.end) > esHM(obj.start))) return err('The end time must be after the start time.');
+  state.saving = true;
+  try{
+    const {data, error} = await SB.rpc('member_book_room', {p_date: obj.date, p_start: obj.start, p_end: obj.end, p_people: Number(obj.people) || 1, p_purpose: obj.purpose || ''});
+    if(error) throw error;
+    if(data === 'CLASH') return err('That time is already booked. Please choose another slot (see the booked slots above).');
+    if(data === 'BAD') return err('Please choose a date up to 90 days ahead and an end time after the start time.');
+    if(data === 'INACTIVE') return err('Your plan is not active. Please contact the front desk.');
+    if(data !== 'OK') return err('Could not book the room. Please contact the front desk.');
+    await loadAllRows(); state.saving = false; closeModal(); toast('Room booked.');
+  }catch(e){ err('Could not book the room. Please try again or contact the front desk.'); }
+}
+async function mCancelBooking(id){
+  showConfirm({title:'Cancel this booking?', message:'The room will be free for others.', confirmLabel:'Cancel booking',
+    onConfirm: async () => { try{ const {data, error} = await SB.rpc('member_cancel_room', {p_id: id}); if(error) throw error; if(data !== 'OK') toast('This booking cannot be cancelled.'); await loadAllRows(); render(); }catch(e){ toast('Could not cancel. Please try again.'); } }});
+}
+function renderMVisitors(){
+  const mine = state.esVisitors.filter(v => v.memberId === state.memberId).sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.timeIn || b.expectedTime || '').localeCompare(String(a.timeIn || a.expectedTime || '')));
+  const rows = mine.slice(0, 100).map(v => ({click: v.status === 'Expected' ? `openModal('mVisitor', ${escAttr(v)}, false)` : '', cells: [`<div class="cm">${esc(fmtDate(v.date))}</div><div class="s">${esc(v.timeIn ? 'Arrived ' + v.timeIn : (v.expectedTime ? 'Expected ' + v.expectedTime : ''))}</div>`, `<div class="cm">${esc(v.name)}</div><div class="s">${esc([v.type, v.org].filter(Boolean).join(' · '))}</div>`, v.status === 'Checked in' ? '<span class="badge ok">Arrived</span>' : esVisBadge(v)]}));
+  return `<div style="margin-bottom:14px"><button class="btn btn-primary" onclick="openModal('mVisitor', {date: todayStr(), type:'Guest / meeting'}, true)">${ic('plus')}Add a visitor</button></div>
+    <div class="s" style="margin-bottom:10px">Tell the front desk who is coming so they can let them in. You can see when they arrive.</div>
+    ${dtable([{h:'When'},{h:'Visitor'},{h:'Status'}], rows, emptyBox('door', 'No visitors yet', 'Add a visitor, courier or official you are expecting.'))}`;
+}
+function renderMIssues(){
+  const mine = state.esIssues.filter(i => i.memberId === state.memberId).sort((a, b) => ((a.status === 'Resolved') - (b.status === 'Resolved')) || String(b.date).localeCompare(String(a.date)));
+  const rows = mine.map(i => ({click: i.status === 'Open' ? `openModal('mIssue', ${escAttr(i)}, false)` : '', cells: [esc(fmtDate(i.date)), esc(i.category || '–'), esc((i.description || '').slice(0, 100)) + (i.resolution ? `<div class="s">${esc(i.resolution)}</div>` : ''), `<span class="badge ${i.status === 'Resolved' ? 'ok' : 'warn'}">${esc(i.status || 'Open')}</span>`]}));
+  return `<div style="margin-bottom:14px"><button class="btn btn-primary" onclick="openModal('mIssue', {priority:'Normal'}, true)">${ic('plus')}Report an issue</button></div>
+    ${dtable([{h:'Raised'},{h:'Category'},{h:'Issue'},{h:'Status'}], rows, emptyBox('tool', 'No issues', 'Tell us about anything that needs fixing, such as Wi-Fi, air conditioning or cleaning.'))}`;
+}
+async function esMemberPortal(id){
+  const el = document.getElementById('esPortalEmail'), email = el ? el.value.trim() : '';
+  if(!/@/.test(email)){ toast('Enter the member\'s login email first.'); return; }
+  try{
+    const {data, error} = await SB.rpc('set_member', {p_email: email, p_member_id: id}); if(error) throw error;
+    if(data === 'NOUSER') toast('No login with that email yet. In Supabase > Authentication > Users, add the user with a password first.');
+    else if(data === 'STAFF') toast('That login is staff. Use a different email for the member.');
+    else { toast(email + ' can now sign in to the member portal.'); loadSiteList(); }
+  }catch(e){ toast('Could not save. Run the EcoSpace logins SQL in Supabase once, then try again.'); }
+}
+
 function NAV(){
+  if(state.role === 'frontdesk') return [{label:'EcoSpace', items: ES_NAV}];
+  if(state.role === 'member') return [{label:'', items: M_NAV}];
   if(state.role === 'meal') return [{label:'', items:[['catering','Meals sold','cal']]}];
   if(state.role === 'cafe') return [{label:'', items:[['cafe','Cafeteria stock','box']]}];
   if(state.role === 'both') return [{label:'', items:[['catering','Meals sold','cal'],['cafe','Cafeteria stock','box']]}];
@@ -3094,7 +3219,7 @@ function NAV(){
     {label: client ? 'My Account' : 'Customers', items:[['clients', client ? 'Company Profile' : 'Clients','users'],['contracts','AMC Contracts','shield']]},
     {label:'Assets & Compliance', items:[['assets','Asset Register','box'],['certificates','FE Certificates','flame']]}
   ];
-  if(!client) g.push({label:'EcoSpace', items:[['ecohome','EcoSpace','building'],['ecodash','Dashboard','chart'],['ecomembers','Members','users'],['ecoagg','Aggregators','globe'],['ecoinvoices','Invoices','file'],['ecodeposits','Deposits','rupee'],['ecopasses','Day passes','cal'],['ecoroom','Conference room','day'],['ecovisitors','Visitors','door'],['ecoenq','Enquiries','spark'],['ecoissues','Issues','tool']]});
+  if(!client) g.push({label:'EcoSpace', items: ES_NAV});
   if(!client) g.push({label:'Catering & Cafe', items:[['catering','Catering','cal'],['cafe','Cafeteria Stock','box']]});
   if(!client) g.push({label:'Administration', items:[['access','Users & Access','key'],['settings','Data & Settings','db']]});
   return g;
@@ -3104,7 +3229,7 @@ function tabsFor(){ return navItems(); }
 function groupOf(id){ const g = NAV().find(x => x.items.some(i => i[0] === id)); return g ? g.label : ''; }
 const TITLES = {overview:'Dashboard', tickets:'Service Tickets', reports:'Service Reports', schedule:'PM Schedule',
   get clients(){ return state.role === 'client' ? 'Company Profile' : 'Clients'; }, contracts:'AMC Contracts', assets:'Asset Register',
-  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecoinvoices:'EcoSpace Invoices', ecodash:'EcoSpace Dashboard', ecoagg:'Aggregators', ecoroom:'Conference room', ecovisitors:'Visitors and parcels', ecoenq:'Enquiries', ecoissues:'Member issues', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
+  certificates:'FE Certificates', catering:'Catering (Qualitest)', cafe:'Cafeteria Stock', ecohome:'EcoSpace', ecomembers:'EcoSpace Members', ecoinvoices:'EcoSpace Invoices', ecodash:'EcoSpace Dashboard', mhome:'My plan', minvoices:'My invoices', mroom:'Conference room', mvisitors:'My visitors', missues:'Help and issues', ecoagg:'Aggregators', ecoroom:'Conference room', ecovisitors:'Visitors and parcels', ecoenq:'Enquiries', ecoissues:'Member issues', ecodeposits:'EcoSpace Deposits', ecopasses:'Day passes', access:'Users & Access', settings:'Data & Settings'};
 const NEW_LABEL = {contracts:'New contract', clients:'New client', assets:'New asset', tickets:'New ticket', reports:'New report', certificates:'New certificate', cafe:'New item', ecomembers:'New member', ecopasses:'New pass', ecoinvoices:'New invoice', ecoagg:'New aggregator', ecoroom:'New booking', ecovisitors:'Log visitor', ecoenq:'New enquiry', ecoissues:'New issue'};
 function tabCount(id){
   if(id === 'tickets'){ const n = scoped(state.tickets).filter(t => t.status !== 'Resolved').length; return n || ''; }
@@ -3196,7 +3321,7 @@ function sidebarHTML(chip){
     <div class="spacer"></div>
     <div class="userbox">
       <div class="userrow"><div class="uav">${esc(initials(state.role === 'client' ? state.clientName : (email || 'Conx')))}</div>
-        <div class="grow"><div class="un">${esc(state.role === 'client' ? state.clientName : (email || 'Conx Systems'))}</div><div class="ur">${state.role === 'client' ? 'Client · view only' : 'Staff · full access'}</div></div></div>
+        <div class="grow"><div class="un">${esc(state.role === 'client' ? state.clientName : (email || 'Conx Systems'))}</div><div class="ur">${esRoleLabel()}</div></div></div>
       <div class="sync ${chip[0]}"><i></i>${chip[1]}<span class="ver">· ${APP_VERSION}</span></div>
       <button class="signout" onclick="signOut()">${ic('logout')}Sign out</button>
     </div>`;
@@ -3216,6 +3341,11 @@ function pageSub(){
   if(t === 'ecomembers') return `${state.esMembers.length} members and bookings`;
   if(t === 'ecoinvoices') return `${state.esInvoices.length} invoices`;
   if(t === 'ecodash') return 'Occupancy, money and today at a glance';
+  if(t === 'mhome') return state.myPlan ? esName(state.myPlan) : 'EcoSpace member';
+  if(t === 'minvoices') return 'Your invoices and what is due';
+  if(t === 'mroom') return 'Book the conference room and see your hours';
+  if(t === 'mvisitors') return 'Tell the front desk who is visiting';
+  if(t === 'missues') return 'Report a problem and follow it up';
   if(t === 'ecoagg') return state.esAggView ? 'Aggregator details' : `${esAggNames().length} aggregators, their contacts, prices and bookings`;
   if(t === 'ecoroom') return `${esCfg().roomFreeHrs} free hours a month, then ${inr0(esCfg().roomRate)} an hour`;
   if(t === 'ecovisitors') return 'Guests, officials, bank verifications and parcels';
@@ -3327,17 +3457,22 @@ function renderTab(){
     case 'schedule': return renderSchedule();
     case 'assets': return renderAssets();
     case 'certificates': return renderCertificates();
-    case 'ecohome': return state.role === 'staff' ? renderEcoHome() : '';
-    case 'ecomembers': return state.role === 'staff' ? renderEcoMembers() : '';
-    case 'ecoinvoices': return state.role === 'staff' ? renderEcoInvoices() : '';
-    case 'ecodash': return state.role === 'staff' ? renderEcoDash() : '';
-    case 'ecoagg': return state.role === 'staff' ? renderEcoAgg() : '';
-    case 'ecoroom': return state.role === 'staff' ? renderEcoRoom() : '';
-    case 'ecovisitors': return state.role === 'staff' ? renderEcoVisitors() : '';
-    case 'ecoenq': return state.role === 'staff' ? renderEcoEnq() : '';
-    case 'ecoissues': return state.role === 'staff' ? renderEcoIssues() : '';
-    case 'ecodeposits': return state.role === 'staff' ? renderEcoDeposits() : '';
-    case 'ecopasses': return state.role === 'staff' ? renderEcoPasses() : '';
+    case 'mhome': return isMember() ? renderMHome() : '';
+    case 'minvoices': return isMember() ? renderMInvoices() : '';
+    case 'mroom': return isMember() ? renderMRoom() : '';
+    case 'mvisitors': return isMember() ? renderMVisitors() : '';
+    case 'missues': return isMember() ? renderMIssues() : '';
+    case 'ecohome': return esStaff() ? renderEcoHome() : '';
+    case 'ecomembers': return esStaff() ? renderEcoMembers() : '';
+    case 'ecoinvoices': return esStaff() ? renderEcoInvoices() : '';
+    case 'ecodash': return esStaff() ? renderEcoDash() : '';
+    case 'ecoagg': return esStaff() ? renderEcoAgg() : '';
+    case 'ecoroom': return esStaff() ? renderEcoRoom() : '';
+    case 'ecovisitors': return esStaff() ? renderEcoVisitors() : '';
+    case 'ecoenq': return esStaff() ? renderEcoEnq() : '';
+    case 'ecoissues': return esStaff() ? renderEcoIssues() : '';
+    case 'ecodeposits': return esStaff() ? renderEcoDeposits() : '';
+    case 'ecopasses': return esStaff() ? renderEcoPasses() : '';
     case 'catering': return state.role === 'staff' ? renderCatering() : (state.role === 'meal' || state.role === 'both') ? renderMealEntry() : '';
     case 'cafe': return (state.role === 'staff' || state.role === 'cafe' || state.role === 'both') ? renderCafe() : '';
     case 'access': return state.role === 'staff' ? renderAccess() : '';
@@ -3788,12 +3923,13 @@ function renderAccess(){
         <button class="btn btn-primary" onclick="accSite('both')" ${a.busy?'disabled':''}>Meals + stock login (one person)</button>
         <button class="btn btn-tonal" onclick="accSite('meal')" ${a.busy?'disabled':''}>Qualitest meals-sold login</button>
         <button class="btn btn-tonal" onclick="accSite('cafe')" ${a.busy?'disabled':''}>Cafeteria stock login</button>
+        <button class="btn btn-tonal" onclick="accSite('frontdesk')" ${a.busy?'disabled':''}>EcoSpace front-desk login</button>
       </div>
     </div>
     <div>
       <div class="sec"><h2>${ic('users')}All logins</h2><span class="note">${a.loaded ? (a.list||[]).length + ' total' : 'Loading…'}</span></div>
       ${dtable(cols, rows, emptyBox('users', a.loaded ? 'No logins found' : 'Loading logins…', 'Logins created in Supabase will appear here.'))}
-      ${(a.site||[]).length ? `<div class="sec" style="margin-top:20px"><h2>${ic('users')}On-site logins</h2></div>${dtable([{h:'Login', cls:'main'},{h:'Can enter'},{h:'', cls:'act'}], a.site.map(r => ({cells:[`<div class="cm">${esc(r.email)}</div>`, r.role === 'meal' ? 'Meals sold (Qualitest)' : r.role === 'both' ? 'Meals sold + cafeteria stock' : 'Cafeteria stock', `<button class="mini-btn" onclick="accSiteRemove(${escAttr(r.email)})">Remove access</button>`]})), '')}` : ''}
+      ${(a.site||[]).length ? `<div class="sec" style="margin-top:20px"><h2>${ic('users')}On-site logins</h2></div>${dtable([{h:'Login', cls:'main'},{h:'Can enter'},{h:'', cls:'act'}], a.site.map(r => ({cells:[`<div class="cm">${esc(r.email)}</div>`, r.role === 'frontdesk' ? 'EcoSpace front desk (all EcoSpace screens)' : r.role === 'member' ? 'EcoSpace member portal' + (r.member_name ? ' · ' + esc(r.member_name) : '') : r.role === 'meal' ? 'Meals sold (Qualitest)' : r.role === 'both' ? 'Meals sold + cafeteria stock' : 'Cafeteria stock', `<button class="mini-btn" onclick="accSiteRemove(${escAttr(r.email)})">Remove access</button>`]})), '')}` : ''}
       <div class="s" style="margin-top:10px">Client logins only see their own company’s data for the ticked branches, read-only. This is enforced by the database.</div>
     </div>
   </div>`;
@@ -4038,6 +4174,44 @@ function renderModal(){
       </div>
       <div class="field"><label>Condition</label>${seg('status', ASSET_STATUS, data.status || 'Working')}</div>
       <div class="field"><label>Notes${OPT}</label><textarea name="notes">${esc(data.notes)}</textarea></div>`;
+  } else if(type === 'mBooking'){
+    title = 'Book the conference room';
+    sub = `First ${esCfg().roomFreeHrs} hours each month are free, then ${inr0(esCfg().roomRate)} an hour plus GST on your next invoice.`;
+    fields = `
+      <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}" min="${todayStr()}" onchange="mRoomBusy()"></div>
+      <div class="s" id="busyBox" style="margin:-4px 0 10px"></div>
+      <div class="row2">
+        <div class="field"><label>Start time${REQ}</label><input type="time" name="start" value="${esc(data.start)}"></div>
+        <div class="field"><label>End time${REQ}</label><input type="time" name="end" value="${esc(data.end)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>People attending</label><input name="people" type="number" min="1" value="${esc(data.people)}"></div>
+        <div class="field"><label>Purpose</label><input name="purpose" value="${esc(data.purpose)}"></div>
+      </div>`;
+  } else if(type === 'mVisitor'){
+    title = isNew ? 'Add a visitor' : 'Visitor';
+    fields = `
+      <div class="row2">
+        <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
+        <div class="field"><label>Expected time</label><input type="time" name="expectedTime" value="${esc(data.expectedTime)}"></div>
+      </div>
+      <div class="field"><label>Type of visit</label><select name="type">${ES_VIS_TYPES.map(v => `<option ${data.type === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div class="row2">
+        <div class="field"><label>Visitor name${REQ}</label><input name="name" value="${esc(data.name)}"></div>
+        <div class="field"><label>Company / office</label><input name="org" value="${esc(data.org)}"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Visitor phone</label><input name="phone" type="tel" value="${esc(data.phone)}"></div>
+        <div class="field"><label>Purpose</label><input name="purpose" value="${esc(data.purpose)}"></div>
+      </div>`;
+  } else if(type === 'mIssue'){
+    title = isNew ? 'Report an issue' : 'Your issue';
+    fields = `
+      <div class="row2">
+        <div class="field"><label>Category</label><select name="category">${['', ...ES_ISSUE_CATS].map(v => `<option ${data.category === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="field"><label>How urgent</label><select name="priority">${['Low','Normal','High'].map(v => `<option ${(data.priority || 'Normal') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      </div>
+      <div class="field"><label>What is the issue${REQ}</label><textarea name="description" rows="4">${esc(data.description)}</textarea></div>`;
   } else if(type === 'esAggregator'){
     title = isNew ? 'New aggregator' : 'Aggregator details';
     sub = data.name || '';
@@ -4113,7 +4287,7 @@ function renderModal(){
     title = isNew ? 'Log a visitor' : 'Visitor entry';
     const official = ES_OFFICIAL.includes(data.type), parcel = data.type === 'Courier / parcel';
     fields = `
-      ${esMemberList('esMemList')}
+      ${esMemberDatalist('esMemList')}
       <div class="row2">
         <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
         <div class="field"><label>Type of visit</label><select name="type" onchange="state.modal.data = {...state.modal.data, ...Object.fromEntries(new FormData(this.form))}; render();">${ES_VIS_TYPES.map(v => `<option ${data.type === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
@@ -4144,7 +4318,7 @@ function renderModal(){
     title = isNew ? 'Book the conference room' : 'Conference room booking';
     sub = `First ${esCfg().roomFreeHrs} hours each month are free, then ${inr0(esCfg().roomRate)} an hour plus GST.`;
     fields = `
-      ${esMemberList('esMemList')}
+      ${esMemberDatalist('esMemList')}
       <div class="field"><label>Member${REQ}</label><input name="member" list="esMemList" value="${esc(data.member)}"></div>
       <div class="row2">
         <div class="field"><label>Date${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
@@ -4190,7 +4364,7 @@ function renderModal(){
   } else if(type === 'esIssue'){
     title = isNew ? 'New member issue' : 'Member issue';
     fields = `
-      ${esMemberList('esMemList')}
+      ${esMemberDatalist('esMemList')}
       <div class="row2">
         <div class="field"><label>Date raised${REQ}</label><input type="date" name="date" value="${esc(data.date || todayStr())}"></div>
         <div class="field"><label>Member</label><input name="member" list="esMemList" value="${esc(data.member)}"></div>
@@ -4279,6 +4453,7 @@ function renderModal(){
         <div class="field"><label>Renewal follow-up</label><select name="renewalStatus">${['','Interested','Not responding','Not interested','Renewed'].map(v => `<option ${data.renewalStatus === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       </div>
       <div class="field"><label>Notes</label><textarea name="note" rows="2">${esc(data.note || data.billingNote)}</textarea></div>
+      ${!isNew && state.role === 'staff' ? `${fsec('Member portal login', 'The member signs in with this email and sees only their own plan, invoices, room bookings and visitors.')}${(() => { const e = (state.access.site || []).find(r => r.member_id === data.id); return e ? '<div class="s" style="margin-bottom:8px">Current login: <b>' + esc(e.email) + '</b>. Remove it from Users & Access.</div>' : ''; })()}<div class="row2"><div class="field"><label>Login email</label><input id="esPortalEmail" type="email" placeholder="member@company.com"></div><div class="field"><label>&nbsp;</label><button type="button" class="btn btn-tonal" onclick="esMemberPortal('${data.id}')">Give portal access</button></div></div>` : ''}
       ${fsec('Onboarding checklist')}
       <div class="field"><div class="checks">${ES_ONB.map(([k, l]) => `<label class="check"><input type="checkbox" name="ob_${k}" value="Yes" ${data['ob_' + k] ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></div>
       ${!isNew && data.dateNote ? `<div class="s" style="margin-bottom:10px">${esc(data.dateNote)}</div>` : ''}
@@ -4418,9 +4593,9 @@ function renderModal(){
         <div class="mhead"><div class="grow"><h2>${esc(title)}</h2>${sub ? `<div class="msub">${esc(sub)}</div>` : ''}</div><button type="button" class="iconbtn" onclick="closeModal()" aria-label="Close">✕</button></div>
         ${state.modal.error ? `<div class="modal-error">${esc(state.modal.error)}</div>` : ''}
         <form onsubmit="submitModal(event)" novalidate>
-          <fieldset class="ro" ${ro ? 'disabled' : ''}>${fields}</fieldset>
+          <fieldset class="ro" ${ro ? 'disabled' : ''}>${fields}${/^(es|m[A-Z])/.test(type) ? esAuditLine(data) : ''}</fieldset>
           <div class="modal-actions">
-            ${!isNew && !ro && type !== 'esAggregator' ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
+            ${!isNew && !ro && type !== 'esAggregator' && state.role !== 'frontdesk' && state.role !== 'member' ? `<button type="button" class="btn btn-danger" onclick="deleteCurrent()">${ic('trash')}Delete</button>` : ''}
             <button type="button" class="btn btn-ghost" onclick="closeModal()">${ro ? 'Close' : 'Cancel'}</button>
             ${ro ? '' : `<button type="submit" class="btn btn-primary">${saveLabel}</button>`}
           </div>
@@ -4460,6 +4635,7 @@ function undoable(kind, rec, label){
 const KIND_LABEL = {contract:'Contract', client:'Client', ticket:'Ticket', asset:'Asset', note:'Note', certForm:'Certificate', reportForm:'Report', cafeItem:'Item', esMember:'Member', esPass:'Day pass', esInvoice:'Invoice', esPayment:'Payment', esAggregator:'Aggregator', esVisitor:'Visitor entry', esBooking:'Booking', esEnquiry:'Enquiry', esIssue:'Issue'};
 function deleteCurrent(){
   const {type, data} = state.modal;
+  if(type === 'esMember' && data.depositStatus === 'held'){ toast('A deposit is still held. Mark it as returned first. Deposits are never deleted while held.'); return; }
   const label = KIND_LABEL[type] || 'Record', kind = KIND_OF[type];
   showConfirm({title: `Delete this ${label.toLowerCase()}?`, message: type === 'client' ? 'Its contracts, assets and reports stay. You can undo for a few seconds.' : 'You can undo this for a few seconds afterwards.', confirmLabel: 'Delete',
     onConfirm: async () => {
