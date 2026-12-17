@@ -2071,17 +2071,20 @@ function catKpiSite(m){
   const t = catTotals(m);
   return `<div class="kpis">${kpiBox('cal', 'Meals planned', t.planned, `${t.logged} days entered`)}${kpiBox('users', 'Meals sold', t.sold, 'this month')}${kpiBox('box', 'Unsold', t.unsold, 'this month')}</div>`;
 }
+function recentMealDays(){
+  const t = todayStr(), from = shiftDate(t, -7), all = [...catDays(shiftMonth(t.slice(0,7), -1)), ...catDays(t.slice(0,7))];
+  return all.filter(x => x.date >= from && x.date <= t).reverse();
+}
 function renderMealEntry(){
-  const m = state.catMonth || todayStr().slice(0,7), t = catTotals(m);
+  const m = todayStr().slice(0,7), t = {days: recentMealDays()};
   const cols = [{h:'Date'},{h:'Day'},{h:'Planned',cls:'num'},{h:'Meals sold',cls:'num'},{h:'Unsold',cls:'num'},{h:'Note'}];
   const rows = t.days.map(x => { const ok = canEditDate(x.date), L = x.log || {};
     return {cells:[esc(fmtDate(x.date)), DOW[x.dow], x.planned,
       `<input class="cin" type="number" min="0" inputmode="numeric" value="${x.sold !== null ? x.sold : ''}" placeholder="–" ${ok ? '' : 'disabled'} onchange="saveMealLog('${x.date}','sold',this.value)">`,
       `<span id="c-un-${x.date}">${x.unsold !== null ? x.unsold : '–'}</span>`,
       `<input class="cin wide" type="text" value="${escAttr(L.note || '')}" placeholder="Note" ${ok ? '' : 'disabled'} onchange="saveMealLog('${x.date}','note',this.value)">`]}; });
-  return `<div class="monthnav"><button class="btn btn-ghost sm" onclick="catMove(-1)">&#8592;</button><b style="min-width:150px; text-align:center; font-size:16px">${esc(monthLabel(m))}</b><button class="btn btn-ghost sm" onclick="catMove(1)">&#8594;</button><button class="btn btn-ghost sm" onclick="state.catMonth=todayStr().slice(0,7); render();">This month</button></div>
-    <div id="catKpi">${catKpiSite(m)}</div>${dtable(cols, rows, emptyBox('cal','No days',''))}
-    <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Enter how many meals were sold each day. You can fill in today and the last 7 days.</div>`;
+  return `<div id="catKpi">${catKpiSite(m)}</div>${dtable(cols, rows, emptyBox('cal','No days',''))}
+    <div style="font-size:12.5px; color:var(--dim); margin-top:10px">Type the number of meals sold next to each day. Today is at the top. You can fill in today and the last 7 days.</div>`;
 }
 function catMove(n){ state.catMonth = shiftMonth(state.catMonth || todayStr().slice(0,7), n); render(); }
 async function saveMealLog(date, field, val){
@@ -2094,8 +2097,8 @@ async function saveMealLog(date, field, val){
   catRefresh();
 }
 function catRefresh(){
-  const m = state.catMonth || todayStr().slice(0,7);
-  catDays(m).forEach(x => {
+  const m = isSite() ? todayStr().slice(0,7) : (state.catMonth || todayStr().slice(0,7));
+  (isSite() ? [...catDays(shiftMonth(m, -1)), ...catDays(m)] : catDays(m)).forEach(x => {
     const u = document.getElementById('c-un-' + x.date), a = document.getElementById('c-am-' + x.date);
     if(u) u.textContent = x.unsold !== null ? x.unsold : '–';
     if(a) a.textContent = x.amount !== null ? inr0(x.amount) : '–';
@@ -2242,7 +2245,7 @@ function renderCafe(){
       <button class="btn btn-ghost sm" onclick="state.cafeDate=todayStr(); render();">Today</button>
     </div>
     <div id="cafeKpi">${cafeKpiHTML(d)}</div>
-    ${dtable(cols, trs, emptyBox('box', 'No items yet', 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
+    ${dtable(cols, trs, emptyBox('box', 'No items yet', isSite() ? 'Items have not been set up yet. Ask Conx Systems to add them.' : 'Add your items below (Maggi, chips, chocolates…), then enter closing stock each day.'))}
     <div style="font-size:12.5px; color:var(--dim); margin:10px 0 24px">Sold = opening + bought today − closing. Opening is yesterday's closing.</div>
     ${site ? '' : `<div style="display:flex; align-items:center; margin-bottom:10px"><div style="font-weight:600; font-size:16px">Items &amp; prices</div><div class="grow"></div>${ro ? '' : `<button class="btn btn-tonal sm" onclick="openModal('cafeItem', {active:'Yes'}, true)">${ic('plus')}New item</button>`}</div>
     ${dtable(icols, irows, emptyBox('box', 'No items', ''))}`}`;
